@@ -12,7 +12,7 @@ import https from 'node:https';
 import express from 'express';
 import { config } from '../server/config.js';
 import { publishDraftToWordPress, __clearWordPressCachesForTests, __setChallengeRetryDelayForTests, degreeOf } from '../server/integrations/wordpressClient.js';
-import { mapToWordPress, conformToSchema, htmlToRows, syllabusToYears, pickLinkedPost, emiFigure, partnersToHtmlList, pageTitle, yearsOf } from '../server/integrations/wordpressAcf.js';
+import { mapToWordPress, conformToSchema, htmlToRows, syllabusToYears, pickLinkedPost, emiFigure, partnersToHtmlList, pageTitle, yearsOf, wordpressTargetOf } from '../server/integrations/wordpressAcf.js';
 import { transformToACF } from '../src/config/schemas.js';
 import { startTestApp, completeSpecializationFormData } from './helpers/testApp.js';
 
@@ -415,7 +415,7 @@ test('Top Hiring Partners: typed any common way, sent as chips to each page type
     const sent = conformToSchema(mapToWordPress({ hiring_partners: 'TCS, Wipro' }, pageType).fields, SCHEMAS[pageType]);
     assert.equal(sent.fields[wpKey], '<ul><li>TCS</li><li>Wipro</li></ul>', pageType);
     assert.deepEqual(sent.skipped, []);
-    const empty = mapToWordPress({ hiring_partners: ' ', placement_stats: [{ stat_label: 'Avg', stat_value: '8 LPA' }] }, pageType);
+    const empty = mapToWordPress({ hiring_partners: ' ' }, pageType);
     assert.deepEqual(empty.fields, {}, `${pageType}: nothing sent - partners typed into WordPress stay`);
   }
 });
@@ -579,4 +579,50 @@ test('Publish to WordPress (route): what had no place is shown; a half-made page
   } finally {
     await t.close();
   }
+});
+
+test('placement stats end Placement Content as a bulleted list - shown as chips - on every page type', () => {
+  const stats = [
+    { stat_label: 'Placement Rate', stat_value: 'Approximately 87% to 100% placement' },
+    { stat_label: 'Average Package', stat_value: '₹4.5 LPA and ₹8.7 LPA' },
+    { stat_label: ' ', stat_value: '' },
+    { stat_label: 'R&D labs', stat_value: '' }
+  ];
+  const ai = '<p>Graduates can expect strong outcomes.</p><p>The university backs students with placement support.</p>';
+  const list = '<p>Some of the placement services include:</p><ul><li>Placement Rate – Approximately 87% to 100% placement</li><li>Average Package – ₹4.5 LPA and ₹8.7 LPA</li><li>R&amp;D labs</li></ul>';
+  for (const pageType of ['university', 'course', 'specialization']) {
+    const sent = conformToSchema(mapToWordPress({ placement_content: ai, placement_stats: stats }, pageType).fields, SCHEMAS[pageType]);
+    assert.equal(sent.fields.placement_content, ai + list, pageType);
+    assert.equal('placement_stats' in sent.fields, false);
+    assert.deepEqual(sent.skipped, [], `${pageType}: nothing reported as not sent`);
+    assert.deepEqual(wordpressTargetOf(pageType, { key: 'placement_stats', type: 'REPEATER' }), { kind: 'sent', wpKeys: ['placement_content'] });
+  }
+  const map = (acf) => mapToWordPress(acf, 'course').fields.placement_content;
+  // No stats: the text goes as it is. Stats but no text yet: the list alone.
+  assert.equal(map({ placement_content: ai, placement_stats: [] }), ai);
+  assert.equal(map({ placement_content: ai }), ai);
+  assert.equal(map({ placement_stats: stats.slice(0, 1) }), '<p>Some of the placement services include:</p><ul><li>Placement Rate – Approximately 87% to 100% placement</li></ul>');
+  // Already listed in the text (typed in by hand): not listed twice; only what's missing is added.
+  const handTyped = `${ai}<p>Some of the placement services include:</p><ul><li>Placement Rate - Approximately 87% to 100% placement</li></ul>`;
+  assert.equal(map({ placement_content: handTyped, placement_stats: stats.slice(0, 1) }), handTyped);
+  assert.equal(map({ placement_content: handTyped, placement_stats: stats.slice(0, 2) }), `${handTyped}<ul><li>Average Package – ₹4.5 LPA and ₹8.7 LPA</li></ul>`);
+});
+
+test('specialization pages show the Syllabus Section Paragraph as Syllabus Content when it\'s filled, else the AI text', () => {
+  const ai = '<p>AI-written syllabus overview.</p>';
+  const paragraph = 'The curriculum is designed by industry experts.';
+  const send = (acf) => conformToSchema(mapToWordPress(acf, 'specialization').fields, SCHEMAS.specialization).fields;
+  assert.equal(send({ syllabus_content: ai, syllabus_section_paragraph: paragraph }).syllabus_content, paragraph);
+  assert.equal(send({ syllabus_content: ai, syllabus_section_paragraph: paragraph }).syllabus_section_paragraph, paragraph);
+  for (const empty of ['', '  ', '<p></p>', undefined]) assert.equal(send({ syllabus_content: ai, syllabus_section_paragraph: empty }).syllabus_content, ai, JSON.stringify(empty));
+  assert.deepEqual(wordpressTargetOf('specialization', { key: 'syllabus_section_paragraph', type: 'TEXTAREA' }).wpKeys, ['syllabus_section_paragraph', 'syllabus_content']);
+  // Course pages show their paragraph in its own field (course_syllabus_description): unchanged.
+  const course = mapToWordPress({ syllabus_content: ai, syllabus_section_paragraph: paragraph }, 'course').fields;
+  assert.deepEqual([course.syllabus_content, course.course_syllabus_description], [ai, paragraph]);
+});
+
+test('university pages have an Accreditations Paragraph, sent to the page\'s own field and filled from parsed documents', () => {
+  const sent = conformToSchema(mapToWordPress({ accreditation_paragraph: 'Recognised by UGC and accredited A++ by NAAC.' }, 'university').fields, SCHEMAS.university);
+  assert.deepEqual(sent.fields, { accreditation_paragraph: 'Recognised by UGC and accredited A++ by NAAC.' });
+  assert.deepEqual(sent.skipped, []);
 });

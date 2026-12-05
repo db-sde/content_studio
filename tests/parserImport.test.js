@@ -146,8 +146,13 @@ test('university and specialization fields are translated too', () => {
     university_name: 'UPES Online',
     placement_highlights: '<ul><li>Amazon</li><li>Deloitte</li></ul>',
     partner_banks_names: '<ul><li>Axis Bank</li></ul>',
-    examination_cards: [{ exam_card_title: 'Mode', exam_card_description: 'Online proctored' }]
+    examination_cards: [{ exam_card_title: 'Mode', exam_card_description: 'Online proctored' }],
+    accreditations_intro: 'UPES Online is recognised by UGC and accredited by NAAC.'
   }).formData;
+  assert.equal(uni.accreditation_paragraph, 'UPES Online is recognised by UGC and accredited by NAAC.');
+  const direct = toFormData('university', { university_name: 'X', accreditation_paragraph: 'Sent under the site\'s own name.' });
+  assert.equal(direct.formData.accreditation_paragraph, 'Sent under the site\'s own name.');
+  assert.ok(!direct.unmapped.includes('accreditation_paragraph'));
   assert.equal(uni.hiring_partners, 'Amazon\nDeloitte');
   assert.deepEqual(uni.emi_partners, [{ bank_name: 'Axis Bank', emi_terms: '' }]);
   assert.deepEqual(uni.exam_details, [{ detail_label: 'Mode', detail_value: 'Online proctored' }]);

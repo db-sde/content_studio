@@ -16,15 +16,34 @@ import { cleanSummaryHtml } from '../../src/config/summaryPages.js';
 
 // Content Studio-only fields: notes that exist to feed facts to the AI, never page content. Left
 // out quietly (not reported as "not published").
-// Placement Stats too: the site has no field for them on any page type (on university pages
-// placement_highlights is the hiring-partner chips, not stats) - they're the facts the AI writes
-// Placement Content from.
+// (Placement Stats are not among them: they go out as a bulleted list under Placement Content - see
+// placementWithStats.)
 // The Admission Steps list likewise feeds the AI's Admission Steps text (the site has no list field
 // for it), and specialization pages no longer have a certificate heading.
 const INTERNAL_ONLY_FIELDS = new Set([
   'about_additional_notes', 'why_choose_additional_notes', 'emi_additional_notes', 'placement_additional_notes',
-  'placement_stats', 'admission_steps_list', 'certificate_heading'
+  'admission_steps_list', 'certificate_heading'
 ]);
+
+// Placement Stats have no field of their own on the site. They're shown as a bulleted list at the end
+// of Placement Content, after "Some of the placement services include:" - which the theme renders as
+// check-mark chips - instead of only being retold in the AI's paragraphs. Returns the new Placement
+// Content, or null when there are no stats (Placement Content then goes as it is). Stats already
+// listed in the text (say, typed into it by hand) aren't listed twice.
+export const PLACEMENT_STATS_INTRO = 'Some of the placement services include:';
+export function placementWithStats(content, rows) {
+  const items = (Array.isArray(rows) ? rows : [])
+    .map(r => [htmlToText(r?.stat_label), htmlToText(r?.stat_value)])
+    .filter(([label, value]) => label || value);
+  if (!items.length) return null;
+  const text = String(content || '');
+  const listed = [...text.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m => htmlToText(m[1]).toLowerCase());
+  const missing = items.filter(([label, value]) => !listed.some(li => li.includes(label.toLowerCase()) && li.includes(value.toLowerCase())));
+  if (!missing.length) return text;
+  const list = `<ul>${missing.map(([label, value]) => `<li>${escapeHtml(label && value ? `${label} – ${value}` : label || value)}</li>`).join('')}</ul>`;
+  return `${text.trim()}${missing.length === items.length ? `<p>${PLACEMENT_STATS_INTRO}</p>` : ''}${list}`;
+}
+const PLACEMENT_PAGES = new Set(['university', 'course', 'specialization']);
 
 // Linked University / Linked Course hold a name in Content Studio; WordPress wants the post ID of
 // that university/course page on the site. Resolved by wordpressClient (findLinkedPostIds).
@@ -330,7 +349,18 @@ export function mapToWordPress(acf, pageType) {
       }
       continue;
     }
+    if (key === 'placement_stats') continue; // folded into Placement Content below
     Object.assign(fields, maps[key] ? maps[key](value) : { [key]: value });
+  }
+  if (PLACEMENT_PAGES.has(pageType)) {
+    const placement = placementWithStats(acf?.placement_content, acf?.placement_stats);
+    if (placement !== null) fields.placement_content = placement;
+  }
+  // Specialization pages show only Syllabus Content above the semesters. When the Syllabus Section
+  // Paragraph is filled (the document's own paragraph, or one typed in), that's what the page shows;
+  // the AI-written Syllabus Content only when it's empty.
+  if (pageType === 'specialization' && htmlToText(acf?.syllabus_section_paragraph)) {
+    fields.syllabus_content = acf.syllabus_section_paragraph;
   }
   for (const [source, targets] of Object.entries(DERIVED[pageType] || {})) {
     for (const [wpKey, derive] of targets) {
@@ -378,6 +408,8 @@ export function wordpressTargetOf(pageType, field, liveFieldNames = null) {
   let wpKeys;
   if (LINKED_FIELDS[pageType]?.[key]) wpKeys = [key];
   else if (key === 'fee_plans') wpKeys = ['fee_plans', ...Object.values(FEE_TIER_FIELDS[pageType] || {})];
+  else if (key === 'placement_stats') wpKeys = PLACEMENT_PAGES.has(pageType) ? ['placement_content'] : [];
+  else if (pageType === 'specialization' && key === 'syllabus_section_paragraph') wpKeys = ['syllabus_section_paragraph', 'syllabus_content'];
   // A sample value, not an empty one: some fields send nothing at all while empty (hiring partners).
   else if (FIELD_MAPS[pageType]?.[key]) {
     const sample = field.type === 'REPEATER' ? [Object.fromEntries((field.subfields || []).map(sf => [sf.key, 'Sample 1']))] : 'Sample 1';

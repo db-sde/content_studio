@@ -72,6 +72,7 @@ const MAPS = {
     ...COMMON,
     examination_cards: (v) => ({ exam_details: examRows(v, 'exam_card_title', 'exam_card_description') }),
     placement_highlights: (v) => ({ hiring_partners: namesToLines(v) }),
+    accreditations_intro: (v) => ({ accreditation_paragraph: v }),
     partner_banks_names: (v) => ({ emi_partners: listItems(v).map(name => ({ bank_name: name, emi_terms: '' })) })
   },
   course: {

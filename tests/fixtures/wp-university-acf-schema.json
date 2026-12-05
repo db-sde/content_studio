@@ -121,6 +121,13 @@
    ],
    "required": false
   },
+  "accreditation_paragraph": {
+   "type": [
+    "string",
+    "null"
+   ],
+   "required": false
+  },
   "programs_heading": {
    "type": [
     "string",

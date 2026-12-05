@@ -182,8 +182,11 @@ test('a University page goes all the way: AI fields, review, approval, live on W
   assert.match(post.acf.facts_content, /<li><strong>Sample fact_title<\/strong>: Sample fact_description<\/li>/);
   assert.deepEqual(post.acf.programs_table, [{ program_name: 'Sample program_name', program_fee: 'Sample program_fee', program_eligibility: 'Sample program_eligibility' }]);
   assert.deepEqual(post.acf.faculty_members, [{ member_name: 'Sample member_name', member_designation: 'Sample member_designation, Sample member_program, Sample member_qualification' }]);
-  // Everything the form has a place for on WordPress; the admission steps list and placement stats are AI facts.
-  assert.equal(Object.keys(post.acf).length, 43);
+  // The placement stats end Placement Content as a list (shown as chips), after the AI's paragraphs.
+  assert.match(post.acf.placement_content, /Generated[\s\S]*<p>Some of the placement services include:<\/p><ul><li>Sample stat_label – Sample stat_value<\/li><\/ul>$/);
+  assert.equal(post.acf.accreditation_paragraph, 'Sample accreditation_paragraph');
+  // Everything the form has a place for on WordPress; the admission steps list is an AI fact.
+  assert.equal(Object.keys(post.acf).length, 44);
   assert.deepEqual(published.skipped, []);
 
   // Approved, it's offered in the Linked University dropdown of course/specialization pages.

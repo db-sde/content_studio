@@ -122,6 +122,7 @@ export const schemas = {
         icon: 'Award',
         fields: [
           { key: 'accreditations_heading', type: 'TEXT_INPUT', label: 'Accreditations Section Heading', placeholder: 'e.g. Rankings & Accreditations' },
+          { key: 'accreditation_paragraph', type: 'TEXTAREA', label: 'Accreditations Paragraph', rows: 3, placeholder: 'A short paragraph shown in the accreditations section' },
           { key: 'accreditations', type: 'REPEATER', label: 'Accreditations', subfields: [
             { key: 'body_name', label: 'Body Name', type: 'text', placeholder: 'e.g. NAAC' },
             { key: 'body_descriptor', label: 'Body Descriptor', type: 'text', placeholder: 'e.g. Grade' },
@@ -200,7 +201,7 @@ export const schemas = {
           { key: 'placement_stats', type: 'REPEATER', label: 'Placement Stats', subfields: PLACEMENT_STATS_SUBFIELDS },
           { key: 'hiring_partners', type: 'TEXTAREA', label: 'Top Hiring Partners', placeholder: 'Company names, separated by commas or one per line - e.g. Infosys, KPMG, Deloitte', rows: 2 },
           { key: 'placement_additional_notes', type: 'TEXTAREA', label: 'Additional Notes', placeholder: 'Any extra placement facts not captured above - the AI will use these when writing Placement Content', rows: 3 },
-          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes, grounded only in the facts provided (do not invent statistics).' } }
+          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes in prose paragraphs, grounded only in the facts provided (do not invent statistics). Do not add a bulleted list of the placement stats: they are added below this text as a list when the page is published.' } }
         ]
       },
       {
@@ -367,7 +368,7 @@ export const schemas = {
           { key: 'placement_heading', type: 'TEXT_INPUT', label: 'Placement Section Heading', placeholder: 'e.g. Placement Support' },
           { key: 'placement_stats', type: 'REPEATER', label: 'Placement Stats', subfields: PLACEMENT_STATS_SUBFIELDS },
           { key: 'hiring_partners', type: 'TEXTAREA', label: 'Top Hiring Partners', placeholder: 'Company names, separated by commas or one per line - e.g. Infosys, KPMG, Deloitte', rows: 2 },
-          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes, grounded only in the facts provided (do not invent statistics).' } }
+          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes in prose paragraphs, grounded only in the facts provided (do not invent statistics). Do not add a bulleted list of the placement stats: they are added below this text as a list when the page is published.' } }
         ]
       },
       {
@@ -541,7 +542,7 @@ export const schemas = {
           { key: 'placement_heading', type: 'TEXT_INPUT', label: 'Placement Section Heading', placeholder: 'e.g. Placement Support' },
           { key: 'placement_stats', type: 'REPEATER', label: 'Placement Stats', subfields: PLACEMENT_STATS_SUBFIELDS },
           { key: 'hiring_partners', type: 'TEXTAREA', label: 'Top Hiring Partners', placeholder: 'Company names, separated by commas or one per line - e.g. Infosys, KPMG, Deloitte', rows: 2 },
-          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes, grounded only in the facts provided (do not invent statistics).' } }
+          { key: 'placement_content', type: 'RICH_TEXT', label: 'Placement Content', placeholder: 'Describe placement support and outcomes', aiAssist: { instructions: 'Describe placement support and outcomes in prose paragraphs, grounded only in the facts provided (do not invent statistics). Do not add a bulleted list of the placement stats: they are added below this text as a list when the page is published.' } }
         ]
       },
       {
