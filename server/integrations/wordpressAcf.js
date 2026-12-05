@@ -45,6 +45,28 @@ export function placementWithStats(content, rows) {
 }
 const PLACEMENT_PAGES = new Set(['university', 'course', 'specialization']);
 
+// For pages published before the 5 Dec 2026 publishing changes: just the fields those changes
+// affect, worked out against what the live page holds now (`live`: its ACF values) rather than
+// re-sending the whole draft, so edits made in WordPress since stay. Returns { field: value } for
+// the fields that would change - empty when the page is already up to date.
+//   - Placement Stats, as a list at the end of the page's own Placement Content;
+//   - specialization: a filled Syllabus Section Paragraph as Syllabus Content;
+//   - university: a filled Accreditations Paragraph.
+const sameText = (a, b) => htmlToText(a).replace(/\s+/g, ' ').trim() === htmlToText(b).replace(/\s+/g, ' ').trim();
+export function publishingUpdates(acf, pageType, live = {}) {
+  const changes = {};
+  if (PLACEMENT_PAGES.has(pageType)) {
+    const placement = placementWithStats(live?.placement_content, acf?.placement_stats);
+    if (placement !== null && placement !== String(live?.placement_content || '')) changes.placement_content = placement;
+  }
+  const copies = { specialization: ['syllabus_section_paragraph', 'syllabus_content'], university: ['accreditation_paragraph', 'accreditation_paragraph'] }[pageType];
+  if (copies) {
+    const [from, to] = copies;
+    if (htmlToText(acf?.[from]) && !sameText(acf[from], live?.[to])) changes[to] = acf[from];
+  }
+  return changes;
+}
+
 // Linked University / Linked Course hold a name in Content Studio; WordPress wants the post ID of
 // that university/course page on the site. Resolved by wordpressClient (findLinkedPostIds).
 export const LINKED_FIELDS = {

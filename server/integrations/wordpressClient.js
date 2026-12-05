@@ -370,17 +370,47 @@ export async function publishDraftToWordPress({ pageType, title, acfFields, exis
   return { id: post.id, link: post.link, status: post.status, skipped, recreated, acf, linkedIds: linked.ids };
 }
 
+// A Linked University / Linked Course value as WordPress returns it (an ID, a post object, or a list
+// of either) -> the linked page's ID, or null.
+function linkedIdOf(v) {
+  const one = Array.isArray(v) ? v[0] : v;
+  const id = one && typeof one === 'object' ? one.ID ?? one.id : one;
+  return Number(id) > 0 ? Number(id) : null;
+}
+
+// Updates a few fields of a page that's live on the site, leaving the rest as it is (WordPress keeps
+// any ACF field a request doesn't name). `changesFor(liveAcf)` returns { field: value } - worked out
+// from what the page holds now - or {} for nothing to do. A page that's gone, in Trash, or not
+// published is left alone. Returns { status: 'updated', fields, post } | { status: 'unchanged' } |
+// { status: 'not-live', pageStatus } (pageStatus null: deleted). `post` is shaped like
+// publishDraftToWordPress's result, for the chatbot's copy.
+export async function updateLivePageFields(pageType, postId, changesFor) {
+  assertWordpressConfigured();
+  const slug = postTypeSlug(pageType);
+  let post;
+  try {
+    post = await wpRequest('GET', `${slug}/${postId}?context=edit&_fields=id,status,acf`, { slug });
+  } catch (e) {
+    if (e.code === 'rest_post_invalid_id') return { status: 'not-live', pageStatus: null };
+    throw e;
+  }
+  if (post?.status !== 'publish') return { status: 'not-live', pageStatus: post?.status || null };
+  const liveAcf = post.acf && typeof post.acf === 'object' && !Array.isArray(post.acf) ? post.acf : {};
+  const changes = changesFor(liveAcf);
+  if (!Object.keys(changes).length) return { status: 'unchanged' };
+  const updated = await wpRequest('PUT', `${slug}/${postId}`, { slug, json: { acf: changes } });
+  const acf = updated?.acf && typeof updated.acf === 'object' && !Array.isArray(updated.acf) ? updated.acf : { ...liveAcf, ...changes };
+  const linkedIds = {};
+  for (const key of Object.keys(LINKED_FIELDS[pageType] || {})) if (linkedIdOf(acf[key])) linkedIds[key] = linkedIdOf(acf[key]);
+  return { status: 'updated', fields: Object.keys(changes), post: { id: updated?.id ?? Number(postId), link: updated?.link, acf, linkedIds } };
+}
+
 // Every published page of one type, as the chatbot's copy needs it: { id, link, modified, acf,
 // linkedIds }. For resending the whole catalog to the chatbot (chatbotSync.js), so it includes pages
 // made by hand in WordPress, not only ones published from here. 100 per request, newest first.
 export async function listPublishedPages(pageType) {
   assertWordpressConfigured();
   const slug = postTypeSlug(pageType);
-  const idOf = (v) => {
-    const one = Array.isArray(v) ? v[0] : v;
-    const id = one && typeof one === 'object' ? one.ID ?? one.id : one;
-    return Number(id) > 0 ? Number(id) : null;
-  };
   const pages = [];
   for (let page = 1; page <= 50; page++) {
     let batch;
@@ -394,7 +424,7 @@ export async function listPublishedPages(pageType) {
     for (const post of batch) {
       const acf = post.acf && typeof post.acf === 'object' && !Array.isArray(post.acf) ? post.acf : {};
       const linkedIds = {};
-      for (const key of Object.keys(LINKED_FIELDS[pageType] || {})) if (idOf(acf[key])) linkedIds[key] = idOf(acf[key]);
+      for (const key of Object.keys(LINKED_FIELDS[pageType] || {})) if (linkedIdOf(acf[key])) linkedIds[key] = linkedIdOf(acf[key]);
       pages.push({ id: post.id, link: post.link, modified: post.modified_gmt ? `${post.modified_gmt.replace(/\.\d+$/, '')}Z` : undefined, acf, linkedIds });
     }
     if (batch.length < 100) break;
