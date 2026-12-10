@@ -125,6 +125,74 @@ draftsRouter.post('/', asyncRoute(async (req, res) => {
   res.json({ draft });
 }));
 
+// Bulk actions on the drafts selected in the Saved Drafts list - one request for the lot, each draft
+// checked by the same rules as its single-draft action, so one draft failing (say, required fields
+// missing for Approved) doesn't stop the rest. Body: { ids, action, ... }:
+//   - action 'delete': deletes them (an Intern only their own, as for a single draft).
+//   - action 'move': `targetStatus` (Admin only) and/or `assignTo` (an intern's user id, or null to
+//     clear the assignment; Senior/Admin). Both together hand drafts to an intern at a stage - e.g.
+//     "Intern Editing, with Harshita". The intern is assigned first (a draft from the micro app
+//     can't go to Intern Editing without one), which is allowed for an approved draft too because
+//     the same move takes it out of Approved. The intern is told once per draft, not twice.
+// Returns { done: [id], unchanged: [id], failed: [{ id, error }] }.
+const BULK_LIMIT = 500;
+draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
+  const { ids, action, targetStatus, message } = req.body || {};
+  const hasAssign = Object.prototype.hasOwnProperty.call(req.body || {}, 'assignTo');
+  const assignTo = req.body?.assignTo ?? null;
+  const role = req.currentUser.role;
+  if (!Array.isArray(ids) || !ids.length || ids.length > BULK_LIMIT || !ids.every(id => typeof id === 'string')) {
+    const err = new Error(`ids must be a list of 1-${BULK_LIMIT} draft ids`); err.status = 400; throw err;
+  }
+  if (action === 'move') {
+    if (!['senior', 'admin'].includes(role)) {
+      const err = new Error('Only a senior or admin can move or assign drafts'); err.status = 403; throw err;
+    }
+    if (!targetStatus && !hasAssign) {
+      const err = new Error('Choose a status, an intern, or both'); err.status = 400; throw err;
+    }
+    if (targetStatus && role !== 'admin') {
+      const err = new Error('Only an admin can directly set a draft\'s status'); err.status = 403; throw err;
+    }
+    if (targetStatus && !DRAFT_STATUSES.includes(targetStatus)) {
+      const err = new Error(`targetStatus must be one of: ${DRAFT_STATUSES.join(', ')}`); err.status = 400; throw err;
+    }
+    if (hasAssign && targetStatus === 'approved') {
+      const err = new Error('An approved draft has no intern - choose another status to assign an intern'); err.status = 400; throw err;
+    }
+  } else if (action !== 'delete') {
+    const err = new Error('action must be "delete" or "move"'); err.status = 400; throw err;
+  }
+
+  const done = [], unchanged = [], failed = [];
+  for (const id of [...new Set(ids)]) {
+    try {
+      let draft = await getDraftById(id);
+      if (!draft) { const err = new Error('Draft not found'); err.status = 404; throw err; }
+      if (action === 'delete') {
+        assertMayDelete(draft, req.currentUser);
+        await deleteDraft(id);
+        done.push(id);
+        continue;
+      }
+      const moveStatus = targetStatus && targetStatus !== draft.status;
+      const sameAssignee = hasAssign && (draft.assigned_to_user_id ?? null) === (assignTo === null ? null : Number(assignTo));
+      const doAssign = hasAssign && !sameAssignee;
+      if (!moveStatus && !doAssign) { unchanged.push(id); continue; }
+      let ownerChanged = false;
+      // An approved draft may be reassigned here because this same move takes it out of Approved.
+      if (doAssign) ({ draft, ownerChanged } = await assignDraftTo(draft, assignTo, req.currentUser, { leavingApproved: moveStatus }));
+      // The new intern was just told about the hand-off; a second "sent back to you" is noise.
+      if (moveStatus) await adminSetStatus(draft, targetStatus, req.currentUser, { message, notify: !(ownerChanged && targetStatus === 'intern_editing') });
+      done.push(id);
+    } catch (e) {
+      if (!e.status || e.status >= 500) console.error(`[drafts] bulk ${action} failed for ${id}:`, e.message);
+      failed.push({ id, error: e.message });
+    }
+  }
+  res.json({ done, unchanged, failed });
+}));
+
 draftsRouter.get('/:id', asyncRoute(async (req, res) => {
   res.json({ draft: await loadDraftOr404(req.params.id) });
 }));
@@ -305,16 +373,20 @@ draftsRouter.put('/:id', asyncRoute(async (req, res) => {
 
 draftsRouter.delete('/:id', asyncRoute(async (req, res) => {
   const draft = await loadDraftOr404(req.params.id);
-  // An Intern may delete a draft only if they both created it AND still own it - a draft a Senior
-  // handed them to work on isn't theirs to delete, and one they created but had taken away isn't
-  // theirs any more.
-  const internMayDelete = draft.created_by_user_id === req.currentUser.id && getDraftOwnerId(draft) === req.currentUser.id;
-  if (!['senior', 'admin'].includes(req.currentUser.role) && !internMayDelete) {
-    const err = new Error('Only a senior, an admin, or the intern who created and still owns this draft can delete it'); err.status = 403; throw err;
-  }
+  assertMayDelete(draft, req.currentUser);
   await deleteDraft(req.params.id);
   res.json({ ok: true });
 }));
+
+// An Intern may delete a draft only if they both created it AND still own it - a draft a Senior
+// handed them to work on isn't theirs to delete, and one they created but had taken away isn't
+// theirs any more.
+function assertMayDelete(draft, currentUser) {
+  const internMayDelete = draft.created_by_user_id === currentUser.id && getDraftOwnerId(draft) === currentUser.id;
+  if (!['senior', 'admin'].includes(currentUser.role) && !internMayDelete) {
+    const err = new Error('Only a senior, an admin, or the intern who created and still owns this draft can delete it'); err.status = 403; throw err;
+  }
+}
 
 // Senior or Admin per-draft toggle that additionally unlocks aiAssist fields for the Intern while
 // the draft is still intern_editing (see src/utils/permissions.js's canEditField).
@@ -337,11 +409,18 @@ draftsRouter.patch('/:id/assign', asyncRoute(async (req, res) => {
   if (!['senior', 'admin'].includes(req.currentUser.role)) {
     const err = new Error('Only a senior or admin can assign drafts'); err.status = 403; throw err;
   }
-  if (draft.status === 'approved') {
+  const { draft: updated } = await assignDraftTo(draft, (req.body || {}).userId, req.currentUser);
+  res.json({ draft: updated });
+}));
+
+// Hands `draft` to an intern (userId) or clears the assignment (null), notifying the new and the
+// previous intern. Shared by the single-draft route and the bulk action. Returns { draft, ownerChanged }.
+// `leavingApproved`: the caller is moving the draft out of Approved in the same step (bulk move).
+async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = false } = {}) {
+  if (draft.status === 'approved' && !leavingApproved) {
     const err = new Error('An approved draft cannot be reassigned - reopen it first'); err.status = 409; throw err;
   }
 
-  const rawUserId = (req.body || {}).userId;
   const userId = rawUserId === null || rawUserId === undefined ? null : Number(rawUserId);
   let target = null;
   if (userId !== null) {
@@ -360,7 +439,7 @@ draftsRouter.patch('/:id/assign', asyncRoute(async (req, res) => {
 
   // Nothing to tell anyone if the owner didn't actually change (re-selecting the current intern).
   if (newOwnerId !== previousOwnerId) {
-    const me = req.currentUser.id;
+    const me = currentUser.id;
 
     // The new owner is told only for a real assignment to an intern - not for an unassign, where the
     // "new owner" is just the creator (possibly a Senior) getting their own draft back.
@@ -392,8 +471,8 @@ draftsRouter.patch('/:id/assign', asyncRoute(async (req, res) => {
     }
   }
 
-  res.json({ draft: updated });
-}));
+  return { draft: updated, ownerChanged: newOwnerId !== previousOwnerId };
+}
 
 // Batch-generates the listed AI fields (only those the Admin's field settings make AI-generated,
 // with label and instructions taken from those settings), merges the results into
@@ -538,6 +617,50 @@ function assertHasInternBeforeIntern(draft, targetStatus) {
   }
 }
 
+// Admin override: jump a draft directly to any of the 4 statuses regardless of where it
+// currently is, bypassing the normal Intern -> Senior -> Admin chain - the Admin is the final
+// authority and may need to fix a misrouted draft without forcing it back through every
+// intermediate stage. The one check that's never skipped: moving TO 'approved' still requires
+// every required field to be complete, the same guarantee the named 'approve' action provides,
+// so this can't be used to accidentally mark an incomplete draft as done. Shared by the
+// single-draft route and the bulk action; `notify: false` skips the notification (the bulk action
+// does when the same move also handed the draft to a new intern, who was told already).
+async function adminSetStatus(draft, targetStatus, currentUser, { message = null, notify = true } = {}) {
+  if (!DRAFT_STATUSES.includes(targetStatus)) {
+    const err = new Error(`targetStatus must be one of: ${DRAFT_STATUSES.join(', ')}`); err.status = 400; throw err;
+  }
+  if (targetStatus === draft.status) {
+    const err = new Error('This draft is already in that status'); err.status = 409; throw err;
+  }
+  assertHasInternBeforeIntern(draft, targetStatus);
+  if (targetStatus === 'approved' && !validateState(draft.form_data, draft.page_type, { schema: (await getEffectiveSchemas())[draft.page_type] }).isValid) {
+    const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
+  }
+
+  await updateDraftStatus(draft.id, targetStatus);
+  // Landing back on Intern or Senior is a "bounce back" needing attention out of order, same as
+  // the named revert-to-* actions; landing on Admin Review or Approved is the Admin's own
+  // forward decision, so it drops back into normal chronological order like the named
+  // send-to-* actions do.
+  const updated = await setDraftPriority(draft.id, ['intern_editing', 'senior_review'].includes(targetStatus));
+
+  await upsertDirectoryIfApproved(draft, updated);
+
+  const notifyFn = notify && ADMIN_OVERRIDE_NOTIFY[targetStatus];
+  if (notifyFn) {
+    const { type, recipientRole, recipientUserId } = notifyFn(updated);
+    await createNotification({
+      draftId: draft.id,
+      type,
+      message: message ? String(message).slice(0, 2000) : null,
+      createdByUserId: currentUser.id,
+      recipientRole,
+      recipientUserId
+    });
+  }
+  return updated;
+}
+
 draftsRouter.patch('/:id/status', asyncRoute(async (req, res) => {
   const draft = await loadDraftOr404(req.params.id);
   const { action, message } = req.body || {};
@@ -553,40 +676,7 @@ draftsRouter.patch('/:id/status', asyncRoute(async (req, res) => {
       const err = new Error('Only an admin can directly set a draft\'s status'); err.status = 403; throw err;
     }
     const { targetStatus } = req.body || {};
-    if (!DRAFT_STATUSES.includes(targetStatus)) {
-      const err = new Error(`targetStatus must be one of: ${DRAFT_STATUSES.join(', ')}`); err.status = 400; throw err;
-    }
-    if (targetStatus === draft.status) {
-      const err = new Error('This draft is already in that status'); err.status = 409; throw err;
-    }
-    assertHasInternBeforeIntern(draft, targetStatus);
-    if (targetStatus === 'approved' && !validateState(draft.form_data, draft.page_type, { schema: (await getEffectiveSchemas())[draft.page_type] }).isValid) {
-      const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
-    }
-
-    await updateDraftStatus(req.params.id, targetStatus);
-    // Landing back on Intern or Senior is a "bounce back" needing attention out of order, same as
-    // the named revert-to-* actions; landing on Admin Review or Approved is the Admin's own
-    // forward decision, so it drops back into normal chronological order like the named
-    // send-to-* actions do.
-    const updated = await setDraftPriority(req.params.id, ['intern_editing', 'senior_review'].includes(targetStatus));
-
-    await upsertDirectoryIfApproved(draft, updated);
-
-    const notifyFn = ADMIN_OVERRIDE_NOTIFY[targetStatus];
-    if (notifyFn) {
-      const { type, recipientRole, recipientUserId } = notifyFn(draft);
-      await createNotification({
-        draftId: draft.id,
-        type,
-        message: message ? String(message).slice(0, 2000) : null,
-        createdByUserId: req.currentUser.id,
-        recipientRole,
-        recipientUserId
-      });
-    }
-
-    res.json({ draft: updated });
+    res.json({ draft: await adminSetStatus(draft, targetStatus, req.currentUser, { message }) });
     return;
   }
 

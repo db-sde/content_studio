@@ -28,6 +28,7 @@ import { AssignInternMenu } from './components/AssignInternMenu';
 import { InvitePanel } from './components/InvitePanel';
 import { ChatbotPanel } from './components/ChatbotPanel';
 import { PublishingUpdatesPanel } from './components/PublishingUpdatesPanel';
+import { BulkActionsBar } from './components/BulkActionsBar';
 import { FieldTags } from './components/FieldTags';
 import { FieldSettingsPanel } from './screens/FieldSettingsPanel';
 import { buildEffectiveSchemas, withCustomFields, aiFieldsOf, aiFactsOf, aiOutputFormatOf, fieldsOutOfInternReach } from './config/fieldSettings';
@@ -360,8 +361,8 @@ function ContentStudioApp() {
   const [copiedIndicator, setCopiedIndicator] = useState(false);
   const [showBanner, setShowBanner] = useState(false);
   const [latestDraft, setLatestDraft] = useState(null);
-  // Admin-only bulk selection on the Saved Drafts list — lets a trusting Admin mass-approve or
-  // mass-publish several drafts at once instead of opening each one individually.
+  // Bulk selection on the Saved Drafts list (Senior and Admin) - see BulkActionsBar: move to a status
+  // and/or hand to an intern, approve, publish or delete several drafts at once.
   const [selectedDraftIds, setSelectedDraftIds] = useState(new Set());
   const [isBulkActing, setIsBulkActing] = useState(false);
   // Which single draft's status chip dropdown is open (only one at a time) — the status badge
@@ -1115,7 +1116,7 @@ function ContentStudioApp() {
   // every draft ever — selecting all while filtered to "Admin Review" shouldn't silently also
   // select unrelated Intern Editing drafts the user can't even see right now.
   const toggleSelectAllDrafts = (visibleDrafts) => {
-    setSelectedDraftIds(prev => (prev.size === visibleDrafts.length ? new Set() : new Set(visibleDrafts.map(d => d.id))));
+    setSelectedDraftIds(prev => (visibleDrafts.every(d => prev.has(d.id)) ? new Set() : new Set(visibleDrafts.map(d => d.id))));
   };
 
   // Shared by both bulk actions below — only ever calls the action on drafts whose current status
@@ -1127,8 +1128,8 @@ function ContentStudioApp() {
   // `sequential`: one draft at a time instead of all at once - used for publishing, where each draft
   // is several requests to WordPress and a burst of them from our server is what Cloudflare's bot
   // check challenges.
-  const runBulkDraftAction = async (eligibleStatuses, actionFn, actionLabel, { sequential = false } = {}) => {
-    const selectedIds = [...selectedDraftIds];
+  // `selectedIds`: the ticked drafts still shown under the current search and filters.
+  const runBulkDraftAction = async (selectedIds, eligibleStatuses, actionFn, actionLabel, { sequential = false } = {}) => {
     if (!selectedIds.length || isBulkActing) return;
 
     const eligibleIds = drafts.filter(d => selectedIds.includes(d.id) && eligibleStatuses.includes(d.status)).map(d => d.id);
@@ -1164,8 +1165,8 @@ function ContentStudioApp() {
     refreshDraftsList();
   };
 
-  const handleBulkApprove = () => runBulkDraftAction(['admin_review'], (id) => draftsClient.approveDraft(id), 'Mass approve');
-  const handleBulkPublish = () => runBulkDraftAction(['approved'], (id) => draftsClient.publishToWordPress(id), 'Mass publish', { sequential: true });
+  const handleBulkApprove = (ids) => runBulkDraftAction(ids, ['admin_review'], (id) => draftsClient.approveDraft(id), 'Mass approve');
+  const handleBulkPublish = (ids) => runBulkDraftAction(ids, ['approved'], (id) => draftsClient.publishToWordPress(id), 'Mass publish', { sequential: true });
 
   const handleToggleAllowInternAiEdit = async () => {
     if (!activeDraftId || isTogglingAllowAiEdit) return;
@@ -1251,25 +1252,32 @@ function ContentStudioApp() {
     });
   };
 
-  // Deletes the drafts listed in the tab it's clicked in (Drafts, or From Micro App) - not both.
-  const clearAllDrafts = async (list = drafts) => {
-    const ids = new Set(list.map(d => d.id));
+  // Deletes the drafts SHOWN in the list it's clicked in - only those the current search and filters
+  // leave on screen, in that tab (Drafts, or From Micro App). It used to delete the whole tab whatever
+  // the filters showed, which once emptied the Drafts tab by mistake. `filtered`: a filter is active.
+  const deleteShownDrafts = (list, filtered) => {
+    const ids = list.map(d => d.id);
+    const names = list.slice(0, 5).map(getDraftListTitle).join(', ');
     setConfirmModal({
-      title: `Delete all ${list.length} drafts in this tab?`,
-      message: 'This action is permanent and cannot be undone.',
-      confirmLabel: 'Delete All',
+      title: filtered ? `Delete the ${ids.length} drafts shown?` : `Delete all ${ids.length} drafts in this tab?`,
+      message: `${names}${list.length > 5 ? ` and ${list.length - 5} more` : ''}.${filtered ? ' Only the drafts matching the current search and filters are deleted.' : ' No search or filter is on, so this is every draft in this tab.'} This can't be undone.`,
+      confirmLabel: `Delete ${ids.length}`,
       danger: true,
       onConfirm: async () => {
         try {
-          await Promise.all([...ids].map(id => draftsClient.deleteDraft(id)));
-          setDrafts(prev => prev.filter(d => !ids.has(d.id)));
-          if (latestDraft && ids.has(latestDraft.id)) {
+          const { done, failed } = await draftsClient.bulkDraftAction(ids, { action: 'delete' });
+          const gone = new Set(done);
+          setDrafts(prev => prev.filter(d => !gone.has(d.id)));
+          setSelectedDraftIds(prev => new Set([...prev].filter(id => !gone.has(id))));
+          if (latestDraft && gone.has(latestDraft.id)) {
             setLatestDraft(null);
             setShowBanner(false);
           }
+          if (failed.length) toast.error(`${done.length} deleted, ${failed.length} not - first: ${failed[0].error}`, 20000);
+          else toast.success(`${done.length} draft${done.length === 1 ? '' : 's'} deleted.`);
         } catch (e) {
-          console.error('Error clearing drafts', e);
-          toast.error(e.message || 'Failed to delete all drafts');
+          console.error('Error deleting drafts', e);
+          toast.error(e.message || 'Failed to delete the drafts');
         }
       }
     });
@@ -2061,6 +2069,12 @@ function ContentStudioApp() {
                     .filter(d => draftMatchesFilter(d, draftsStatusFilter))
                     .sort((a, b) => (needsMyAttention(b) - needsMyAttention(a)) || (new Date(b.updated_at) - new Date(a.updated_at)));
 
+                  // Bulk actions (Senior/Admin) reach only ticked drafts still on screen; ticked ones a
+                  // filter has since hidden are left out, and counted so that's visible.
+                  const canBulkSelect = ['senior', 'admin'].includes(currentUser.role);
+                  const selectedShown = filteredDrafts.filter(d => selectedDraftIds.has(d.id));
+                  const selectedHiddenCount = selectedDraftIds.size - selectedShown.length;
+
                   // Counted over every draft (not the filtered view) so the numbers stay put while
                   // searching: an untitled draft isn't an entry yet, and a repeat isn't a new one.
                   const untitledCount = tabDrafts.filter(isUntitledDraft).length;
@@ -2081,43 +2095,35 @@ function ContentStudioApp() {
                     {isParserTab ? 'From Micro App' : 'Saved Drafts'}
                   </h2>
                   <div className="flex items-center gap-4">
-                    {currentUser.role === 'admin' && selectedDraftIds.size > 0 && (
-                      <div className="flex items-center gap-2 bg-navy-soft px-3 py-1.5 rounded-lg">
-                        <span className="text-xs font-bold text-navy">{selectedDraftIds.size} selected</span>
-                        <button
-                          onClick={handleBulkApprove}
-                          disabled={isBulkActing}
-                          className="text-xs bg-green-success text-white hover:brightness-110 disabled:opacity-50 font-semibold px-3 py-1 rounded transition-all"
-                        >
-                          Approve Selected
-                        </button>
-                        <button
-                          onClick={handleBulkPublish}
-                          disabled={isBulkActing}
-                          className="text-xs bg-orange text-white hover:bg-orange-hover disabled:opacity-50 font-semibold px-3 py-1 rounded transition-all"
-                        >
-                          Publish Selected
-                        </button>
-                        <button
-                          onClick={() => setSelectedDraftIds(new Set())}
-                          disabled={isBulkActing}
-                          className="text-xs text-muted hover:text-navy font-semibold px-1"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    )}
-                    {tabDrafts.length > 0 && (
+                    {filteredDrafts.length > 0 && (
                       <button
-                        onClick={() => clearAllDrafts(tabDrafts)}
+                        onClick={() => deleteShownDrafts(filteredDrafts, anyFilterActive)}
                         className="flex items-center gap-1.5 text-xs text-danger font-semibold hover:text-danger-hover transition-colors"
+                        title={anyFilterActive ? 'Deletes only the drafts the current search and filters show' : 'Deletes every draft in this tab'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        Clear All
+                        {anyFilterActive ? `Delete ${filteredDrafts.length} shown` : `Delete all ${filteredDrafts.length}`}
                       </button>
                     )}
                   </div>
                 </div>
+
+                {canBulkSelect && selectedShown.length + selectedHiddenCount > 0 && (
+                  <BulkActionsBar
+                    role={currentUser.role}
+                    selected={selectedShown}
+                    hiddenCount={selectedHiddenCount}
+                    titleOf={getDraftListTitle}
+                    statusLabels={DRAFT_STATUS_LABELS}
+                    loadInterns={loadAssignableInterns}
+                    onConfirm={setConfirmModal}
+                    onDone={() => { setSelectedDraftIds(new Set()); refreshDraftsList(); }}
+                    onClear={() => setSelectedDraftIds(new Set())}
+                    onApprove={() => handleBulkApprove(selectedShown.map(d => d.id))}
+                    onPublish={() => handleBulkPublish(selectedShown.map(d => d.id))}
+                    busy={isBulkActing}
+                  />
+                )}
 
                 {/* Status filter — available to all three roles, so an Intern/Senior/Admin can
                     each narrow the list down to just the stage they care about. */}
@@ -2215,11 +2221,11 @@ function ContentStudioApp() {
                     <table className="w-full text-left text-sm">
                       <thead>
                         <tr className="border-b border-border text-xs text-muted font-semibold uppercase tracking-wider">
-                          {currentUser.role === 'admin' && (
+                          {canBulkSelect && (
                             <th className="py-3 px-4 w-8">
                               <input
                                 type="checkbox"
-                                checked={filteredDrafts.length > 0 && selectedDraftIds.size === filteredDrafts.length}
+                                checked={filteredDrafts.length > 0 && selectedShown.length === filteredDrafts.length}
                                 onChange={() => toggleSelectAllDrafts(filteredDrafts)}
                                 className="rounded border-border-strong cursor-pointer"
                                 title="Select all"
@@ -2279,7 +2285,7 @@ function ContentStudioApp() {
                             onClick={() => loadDraft(draft)}
                             className={`hover:bg-off cursor-pointer transition-colors group ${needsMyAttention(draft) ? 'bg-orange-soft/40' : ''}`}
                           >
-                            {currentUser.role === 'admin' && (
+                            {canBulkSelect && (
                               <td className="py-4 px-4" onClick={(e) => e.stopPropagation()}>
                                 <input
                                   type="checkbox"

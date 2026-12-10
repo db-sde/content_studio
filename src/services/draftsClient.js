@@ -110,3 +110,10 @@ export function uploadSummaryDocument({ file, pageType, uploadKey }) {
 export function regenerateSummaryField(id, fieldKey) {
   return postJSON(`/api/drafts/${id}/summary-regenerate`, { fieldKey });
 }
+
+// Several drafts at once (server/routes/drafts.js POST /bulk). `payload`: { action: 'delete' } or
+// { action: 'move', targetStatus?, assignTo? (intern id, or null to clear) }.
+// Returns { done: [id], unchanged: [id], failed: [{ id, error }] }.
+export function bulkDraftAction(ids, payload) {
+  return postJSON('/api/drafts/bulk', { ids, ...payload });
+}
