@@ -5,6 +5,7 @@ import './helpers/env.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp } from './helpers/testApp.js';
+import { runBulkInChunks } from '../src/utils/bulkInChunks.js';
 
 let t, admin, senior, harshita, mistu;
 before(async () => {
@@ -109,4 +110,23 @@ test('delete removes exactly the drafts named - an Intern only their own', async
 
   for (const ids of [[], 'draft_1', Array(501).fill('x'), [1]]) assert.equal((await bulk(admin, { ids, action: 'delete' })).status, 400, JSON.stringify(ids).slice(0, 30));
   assert.equal((await bulk(admin, { ids: [keep], action: 'archive' })).status, 400);
+});
+
+test('the list sends a big selection in batches, counting up; if the server can\'t be reached the rest aren\'t tried', async () => {
+  const ids = Array.from({ length: 45 }, (_, i) => `d${i}`);
+  const sent = [];
+  const progress = [];
+  const send = async (chunk) => { sent.push(chunk.length); return { done: chunk.slice(1), unchanged: [chunk[0]], failed: [] }; };
+  const r = await runBulkInChunks(ids, { action: 'delete' }, (n) => progress.push(n), { send });
+  assert.deepEqual(sent, [20, 20, 5]);
+  assert.deepEqual(progress, [20, 40, 45]);
+  assert.equal(r.done.length + r.unchanged.length, 45);
+
+  let calls = 0;
+  const down = async (chunk) => { if (++calls === 2) throw new Error('Couldn\'t reach the server'); return { done: chunk, unchanged: [], failed: [] }; };
+  const partial = await runBulkInChunks(ids, { action: 'delete' }, () => {}, { send: down });
+  assert.equal(calls, 2, 'stopped after the failed batch');
+  assert.equal(partial.done.length, 20);
+  assert.equal(partial.failed.length, 25);
+  assert.equal(partial.failed[0].error, 'Couldn\'t reach the server');
 });

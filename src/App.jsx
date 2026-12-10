@@ -29,6 +29,8 @@ import { InvitePanel } from './components/InvitePanel';
 import { ChatbotPanel } from './components/ChatbotPanel';
 import { PublishingUpdatesPanel } from './components/PublishingUpdatesPanel';
 import { BulkActionsBar } from './components/BulkActionsBar';
+import { BulkProgress } from './components/BulkProgress';
+import { runBulkInChunks } from './utils/bulkInChunks';
 import { FieldTags } from './components/FieldTags';
 import { FieldSettingsPanel } from './screens/FieldSettingsPanel';
 import { buildEffectiveSchemas, withCustomFields, aiFieldsOf, aiFactsOf, aiOutputFormatOf, fieldsOutOfInternReach } from './config/fieldSettings';
@@ -364,7 +366,10 @@ function ContentStudioApp() {
   // Bulk selection on the Saved Drafts list (Senior and Admin) - see BulkActionsBar: move to a status
   // and/or hand to an intern, approve, publish or delete several drafts at once.
   const [selectedDraftIds, setSelectedDraftIds] = useState(new Set());
-  const [isBulkActing, setIsBulkActing] = useState(false);
+  // A bulk action in progress - { label, done, total } - shown as a banner over the Saved Drafts
+  // table (see BulkProgress) until it finishes; null when none is running.
+  const [bulkProgress, setBulkProgress] = useState(null);
+  const isBulkActing = !!bulkProgress;
   // Which single draft's status chip dropdown is open (only one at a time) — the status badge
   // itself becomes the quick-action control for an Admin, rather than a separate button.
   const [statusChipOpenFor, setStatusChipOpenFor] = useState(null);
@@ -1129,7 +1134,7 @@ function ContentStudioApp() {
   // is several requests to WordPress and a burst of them from our server is what Cloudflare's bot
   // check challenges.
   // `selectedIds`: the ticked drafts still shown under the current search and filters.
-  const runBulkDraftAction = async (selectedIds, eligibleStatuses, actionFn, actionLabel, { sequential = false } = {}) => {
+  const runBulkDraftAction = async (selectedIds, eligibleStatuses, actionFn, actionLabel, { sequential = false, progressLabel } = {}) => {
     if (!selectedIds.length || isBulkActing) return;
 
     const eligibleIds = drafts.filter(d => selectedIds.includes(d.id) && eligibleStatuses.includes(d.status)).map(d => d.id);
@@ -1139,16 +1144,18 @@ function ContentStudioApp() {
       return;
     }
 
-    setIsBulkActing(true);
-    let results;
-    if (sequential) {
-      results = [];
-      for (const id of eligibleIds) {
-        try { results.push({ status: 'fulfilled', value: await actionFn(id) }); } catch (reason) { results.push({ status: 'rejected', reason }); }
-      }
-    } else {
-      results = await Promise.allSettled(eligibleIds.map(id => actionFn(id)));
-    }
+    const n = eligibleIds.length;
+    const results = await trackBulk(progressLabel(n, n === 1 ? 'draft' : 'drafts'), n, async (onProgress) => {
+      let finished = 0;
+      const settle = (promise) => promise.then(
+        (value) => { onProgress(++finished); return { status: 'fulfilled', value }; },
+        (reason) => { onProgress(++finished); return { status: 'rejected', reason }; }
+      );
+      if (!sequential) return Promise.all(eligibleIds.map(id => settle(actionFn(id))));
+      const out = [];
+      for (const id of eligibleIds) out.push(await settle(actionFn(id)));
+      return out;
+    });
     const succeeded = results.filter(r => r.status === 'fulfilled').length;
     const failed = results.length - succeeded;
 
@@ -1161,12 +1168,30 @@ function ContentStudioApp() {
     (succeeded ? toast.success : toast.error)(`${message}${firstFailure ? '' : '.'}`, firstFailure ? 20000 : undefined);
 
     setSelectedDraftIds(new Set());
-    setIsBulkActing(false);
     refreshDraftsList();
   };
 
-  const handleBulkApprove = (ids) => runBulkDraftAction(ids, ['admin_review'], (id) => draftsClient.approveDraft(id), 'Mass approve');
-  const handleBulkPublish = (ids) => runBulkDraftAction(ids, ['approved'], (id) => draftsClient.publishToWordPress(id), 'Mass publish', { sequential: true });
+  const handleBulkApprove = (ids) => runBulkDraftAction(ids, ['admin_review'], (id) => draftsClient.approveDraft(id), 'Mass approve', { progressLabel: (n, drafts) => `Approving ${n} ${drafts}` });
+  const handleBulkPublish = (ids) => runBulkDraftAction(ids, ['approved'], (id) => draftsClient.publishToWordPress(id), 'Mass publish', { sequential: true, progressLabel: (n, drafts) => `Publishing ${n} ${drafts} to WordPress, one at a time` });
+
+  // Runs `work(onProgress)` with the progress banner up: `label` says what's happening, `total` how
+  // many drafts; work calls onProgress(doneSoFar) as it goes.
+  const trackBulk = async (label, total, work) => {
+    setBulkProgress({ label, done: 0, total });
+    try {
+      return await work((done) => setBulkProgress(prev => (prev ? { ...prev, done } : prev)));
+    } finally {
+      setBulkProgress(null);
+    }
+  };
+
+  // Closing or reloading the tab mid-way would stop the rest of a bulk action: the browser asks first.
+  useEffect(() => {
+    if (!bulkProgress) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [bulkProgress]);
 
   const handleToggleAllowInternAiEdit = async () => {
     if (!activeDraftId || isTogglingAllowAiEdit) return;
@@ -1265,7 +1290,7 @@ function ContentStudioApp() {
       danger: true,
       onConfirm: async () => {
         try {
-          const { done, failed } = await draftsClient.bulkDraftAction(ids, { action: 'delete' });
+          const { done, failed } = await trackBulk(`Deleting ${ids.length} draft${ids.length === 1 ? '' : 's'}`, ids.length, (onProgress) => runBulkInChunks(ids, { action: 'delete' }, onProgress));
           const gone = new Set(done);
           setDrafts(prev => prev.filter(d => !gone.has(d.id)));
           setSelectedDraftIds(prev => new Set([...prev].filter(id => !gone.has(id))));
@@ -2098,7 +2123,8 @@ function ContentStudioApp() {
                     {filteredDrafts.length > 0 && (
                       <button
                         onClick={() => deleteShownDrafts(filteredDrafts, anyFilterActive)}
-                        className="flex items-center gap-1.5 text-xs text-danger font-semibold hover:text-danger-hover transition-colors"
+                        disabled={isBulkActing}
+                        className="flex items-center gap-1.5 text-xs text-danger font-semibold hover:text-danger-hover disabled:opacity-50 transition-colors"
                         title={anyFilterActive ? 'Deletes only the drafts the current search and filters show' : 'Deletes every draft in this tab'}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2108,6 +2134,7 @@ function ContentStudioApp() {
                   </div>
                 </div>
 
+                <BulkProgress progress={bulkProgress} />
                 {canBulkSelect && selectedShown.length + selectedHiddenCount > 0 && (
                   <BulkActionsBar
                     role={currentUser.role}
@@ -2122,6 +2149,7 @@ function ContentStudioApp() {
                     onApprove={() => handleBulkApprove(selectedShown.map(d => d.id))}
                     onPublish={() => handleBulkPublish(selectedShown.map(d => d.id))}
                     busy={isBulkActing}
+                    track={trackBulk}
                   />
                 )}
 
@@ -2217,7 +2245,7 @@ function ContentStudioApp() {
                     )}
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
+                  <div className={`overflow-x-auto transition-opacity ${isBulkActing ? 'opacity-50 pointer-events-none' : ''}`} aria-busy={isBulkActing}>
                     <table className="w-full text-left text-sm">
                       <thead>
                         <tr className="border-b border-border text-xs text-muted font-semibold uppercase tracking-wider">

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { bulkDraftAction } from '../services/draftsClient';
+import { runBulkInChunks } from '../utils/bulkInChunks';
 import { useToast } from '../context/ToastContext';
 
 const KEEP = '';
@@ -27,13 +27,14 @@ const listOf = (drafts, titleOf) => {
 //     Editing with a particular intern.
 //   - Approve / Publish (Admin; `onApprove` / `onPublish`, the existing one-by-one actions).
 //   - Delete the selected drafts.
-export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLabels, loadInterns, onConfirm, onDone, onClear, onApprove, onPublish, busy: outerBusy }) => {
+// `busy`: a bulk action is running (the parent shows its progress); `track(label, total, work)` runs
+// `work(onProgress)` under the parent's progress banner.
+export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLabels, loadInterns, onConfirm, onDone, onClear, onApprove, onPublish, busy, track }) => {
   const isAdmin = role === 'admin';
   const toast = useToast();
   const [status, setStatus] = useState(KEEP);
   const [intern, setIntern] = useState(KEEP);
   const [interns, setInterns] = useState([]);
-  const [busy, setBusy] = useState(false);
 
   // Loaded once when the bar appears (the parent passes a new function every render).
   const loadInternsRef = useRef(loadInterns);
@@ -42,20 +43,17 @@ export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLab
   }, []);
 
   const ids = selected.map(d => d.id);
-  const disabled = busy || outerBusy || !ids.length;
+  const disabled = busy || !ids.length;
   const internName = interns.find(i => String(i.id) === intern)?.name;
 
-  const run = async (payload, verb) => {
-    setBusy(true);
+  const run = async (payload, verb, label) => {
     try {
-      report(toast, verb, await bulkDraftAction(ids, payload));
+      report(toast, verb, await track(label, ids.length, (onProgress) => runBulkInChunks(ids, payload, onProgress)));
       setStatus(KEEP);
       setIntern(KEEP);
       onDone();
     } catch (e) {
       toast.error(e.message || `Couldn't ${verb === 'deleted' ? 'delete' : 'update'} the drafts`);
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -70,7 +68,7 @@ export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLab
       title: `Update ${ids.length} draft${ids.length === 1 ? '' : 's'}?`,
       message: `This will ${parts.join(' and ')}: ${listOf(selected, titleOf)}.${payload.assignTo ? ' The intern is notified.' : ''}`,
       confirmLabel: 'Apply',
-      onConfirm: () => run(payload, 'updated')
+      onConfirm: () => run(payload, 'updated', `Updating ${ids.length} draft${ids.length === 1 ? '' : 's'}`)
     });
   };
 
@@ -79,7 +77,7 @@ export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLab
     message: `${listOf(selected, titleOf)}. Only these are deleted, nothing else in the list. This can't be undone.`,
     confirmLabel: `Delete ${ids.length}`,
     danger: true,
-    onConfirm: () => run({ action: 'delete' }, 'deleted')
+    onConfirm: () => run({ action: 'delete' }, 'deleted', `Deleting ${ids.length} draft${ids.length === 1 ? '' : 's'}`)
   });
 
   const selectClass = 'text-xs border border-border rounded-md bg-white text-navy px-2 py-1 focus:outline-none focus:ring-2 focus:ring-navy/15 disabled:opacity-50';
