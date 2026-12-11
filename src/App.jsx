@@ -62,7 +62,7 @@ import {
   ArrowLeft, Save, Download, Eye, Copy, Trash2,
   History, Sparkles, CheckCircle, AlertCircle, X, ChevronRight,
   Check, CornerDownRight, ClipboardPaste, GraduationCap, BookOpen, Award, Pencil, Bell,
-  Flame, ShieldCheck, Globe, ExternalLink, ChevronDown, LayoutGrid, FolderOpen, Images, Search, Lock, RotateCw, FileText, Newspaper
+  Flame, ShieldCheck, Globe, ExternalLink, ChevronDown, LayoutGrid, FolderOpen, Images, Search, Lock, RotateCw, FileText, Newspaper, ListChecks
 } from 'lucide-react';
 import { SummaryUploadPanel } from './components/SummaryUploadPanel';
 import { SummaryField, SeoField, SerpPreview, ReadingTimeField } from './components/SummaryFields';
@@ -2151,6 +2151,14 @@ function ContentStudioApp() {
                     busy={isBulkActing}
                     track={trackBulk}
                   />
+                )}
+                {/* Until something is ticked the bulk bar is hidden - say how to bring it up. */}
+                {canBulkSelect && !isBulkActing && selectedShown.length + selectedHiddenCount === 0 && filteredDrafts.length > 0 && (
+                  <p className="flex items-center gap-1.5 text-xs text-muted mb-3">
+                    <ListChecks className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    Tick one or more drafts (or the box in the table header to tick all shown) to see bulk actions -
+                    {currentUser.role === 'admin' ? ' move, assign, approve, publish or delete them together.' : ' move, assign or delete them together.'}
+                  </p>
                 )}
 
                 {/* Status filter — available to all three roles, so an Intern/Senior/Admin can
