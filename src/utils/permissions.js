@@ -11,9 +11,11 @@
 //   internWritable (University pages' AI fields, see schemas.js), which the Intern may always fill.
 // - Intern, hand-filled field the Admin set to "Senior & Admin only" (internWritable false, see
 //   config/fieldSettings.js): false.
+// - Intern, AI field on a draft from the micro app (fromDocument): true while the draft is with them -
+//   its text came from the Word document, not the AI, and correcting it is the Intern's job there.
 // - Intern who isn't this draft's owner (isDraftOwner false): always false - they can read it, not edit it.
 // - Anything else (draft in senior_review/admin_review/approved, etc.): false for the Intern.
-export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true }) {
+export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }) {
   if (role === 'senior' || role === 'admin') return true;
 
   // An Intern may only edit a draft that is theirs - another Intern's work is read-only for them.
@@ -22,7 +24,7 @@ export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDr
   const internHasTurn = draftStatus === 'intern_editing';
   if (!internHasTurn) return false;
 
-  if (field.aiAssist) return !!field.internWritable || !!allowInternAiEdit;
+  if (field.aiAssist) return !!field.internWritable || !!allowInternAiEdit || !!fromDocument;
   return field.internWritable !== false;
 }
 
@@ -30,12 +32,12 @@ export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDr
 // rather than as "wait for AI" or "wait for the Senior/Admin". Mirrors canEditField's exact
 // branches so the two can never disagree about whether/why a field is locked. Returns null when
 // editable.
-export function getLockReason(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true }) {
+export function getLockReason(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }) {
   if (role === 'senior' || role === 'admin') return null;
   if (!isDraftOwner) return 'Assigned to another intern';
   if (draftStatus === 'admin_review') return 'With Admin for review';
   if (draftStatus !== 'intern_editing') return 'With Senior for review';
-  if (field.aiAssist && !field.internWritable && !allowInternAiEdit) return 'AI-generated field';
+  if (field.aiAssist && !field.internWritable && !allowInternAiEdit && !fromDocument) return 'AI-generated field';
   if (!field.aiAssist && field.internWritable === false) return 'Filled by Senior/Admin';
   return null;
 }

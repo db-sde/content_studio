@@ -340,6 +340,10 @@ function ContentStudioApp() {
   const ownDrafts = useMemo(() => drafts.filter(d => d.source !== 'parser'), [drafts]);
   const parserWaitingCount = parserDrafts.filter(d => d.status === 'senior_review').length;
   const isDraftOwner = currentUser.role !== 'intern' || !activeDraftMeta || ownerIdOf(activeDraftMeta) === currentUser.id;
+  // A draft from the micro app: its text fields hold the Word document's text, which the Intern it's
+  // assigned to corrects - so they're editable for that Intern, where a draft made here keeps its
+  // AI-written fields locked (see canEditField). Otherwise both kinds of draft work the same.
+  const fromDocument = activeDraftMeta?.source === 'parser';
   const [draftsSearch, setDraftsSearch] = useState('');
   const [expandedSections, setExpandedSections] = useState({});
   const [showValidationErrors, setShowValidationErrors] = useState(false);
@@ -902,9 +906,15 @@ function ContentStudioApp() {
   // Throws on failure (after toasting) so the dropdown stays open for a retry.
   const handleAssignDraft = async (draftId, userId, internName) => {
     try {
-      await draftsClient.assignDraft(draftId, userId);
+      const { handedOver } = await draftsClient.assignDraft(draftId, userId);
       await refreshDraftsList();
-      toast.success(userId ? `Assigned to ${internName} - they've been notified.` : 'Assignment cleared - this draft is back with its creator.');
+      // A micro app draft waiting in Senior Review goes to Intern Editing with its intern (see the
+      // server's assignDraftTo), so the intern can start on it.
+      toast.success(!userId
+        ? 'Assignment cleared - this draft is back with its creator.'
+        : handedOver
+          ? `Assigned to ${internName} and moved to Intern Editing so they can work on it - they've been notified.`
+          : `Assigned to ${internName} - they've been notified.`);
     } catch (e) {
       console.error('Error assigning draft', e);
       toast.error(e.message || 'Failed to assign this draft');
@@ -1444,7 +1454,7 @@ function ContentStudioApp() {
     const { blocks: repeaterBlocks, remainingText } = extractRepeaterBlocks(text, repeaterFields);
 
     repeaterBlocks.forEach(({ repeaterField, rows }) => {
-      if (!canEditField(repeaterField, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner })) {
+      if (!canEditField(repeaterField, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument })) {
         lockedLabels.push(repeaterField.label);
         return;
       }
@@ -1463,7 +1473,7 @@ function ContentStudioApp() {
 
       // Mirrors the JSON edit-mode's canEditField filtering (Phase 6) — pasting text was the one
       // remaining path that could set a locked field's value straight through the disabled input.
-      if (!canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner })) {
+      if (!canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument })) {
         lockedLabels.push(field.label);
         return;
       }
@@ -1524,7 +1534,7 @@ function ContentStudioApp() {
     Object.keys(parsed).forEach(key => {
       const field = fieldsByKey[key];
       if (!field) return;
-      const canEdit = canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner });
+      const canEdit = canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument });
       if (canEdit) {
         // The exported JSON holds bullet-format sub-fields (Syllabus "Subjects") as an HTML list,
         // but the editor's Subjects box is plain one-per-line text - convert back so applying
@@ -1645,7 +1655,7 @@ function ContentStudioApp() {
   // Excludes fields the current viewer can't act on right now (e.g. an Intern's locked AI fields)
   // from both the top progress bar and the sidebar dots below — otherwise "100%"/"complete" never
   // arrives for an Intern who has genuinely finished everything that's theirs to fill in.
-  const isFieldRelevantToViewer = (field) => canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner });
+  const isFieldRelevantToViewer = (field) => canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument });
   const progressPercent = activePageType ? calculateProgress(formData, activePageType, isFieldRelevantToViewer, activeSchema) : 0;
   const acfPayload = activePageType ? transformToACF(formData, activePageType, publishSchemas[activePageType]) : null;
   // An Intern isn't asked to fill fields the Admin set to "Senior & Admin only" (the server agrees).
@@ -2959,8 +2969,8 @@ function ContentStudioApp() {
                   const isInvalid = showValidationErrors && currentValidation.invalidFields[field.key];
                   const value = formData[field.key];
                   const key = field.key;
-                  const locked = !canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner });
-                  const lockReason = locked ? getLockReason(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner }) : null;
+                  const locked = !canEditField(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument });
+                  const lockReason = locked ? getLockReason(field, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument }) : null;
 
                   if (isSummaryPage && ['complete_page_summary', 'seo_title', 'meta_description', 'reading_time'].includes(key)) {
                     const regenerate = !locked && holdsSummaryDraft && SUMMARY_AI_FIELDS.includes(key) && activeDraftMeta?.has_source_document !== false

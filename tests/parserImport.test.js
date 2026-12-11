@@ -215,9 +215,11 @@ test('sent back to an intern: the intern it is assigned to can edit it', async (
   const refused = await t.api(S, 'PATCH', `/api/drafts/${id}/status`, { action: 'revert-to-intern', message: 'please fill' });
   assert.equal(refused.status, 409);
   assert.match(refused.body.error || refused.body.message || '', /assign it to an intern/);
-  // Assigned, then sent back: that intern can edit every field they normally could.
-  assert.equal((await t.api(S, 'PATCH', `/api/drafts/${id}/assign`, { userId: I.id })).status, 200);
-  assert.equal((await t.api(S, 'PATCH', `/api/drafts/${id}/status`, { action: 'revert-to-intern', message: 'please fill' })).status, 200);
+  // Given to an intern, it's handed over - to Intern Editing, with them - and they can edit it.
+  const assigned = await t.api(S, 'PATCH', `/api/drafts/${id}/assign`, { userId: I.id });
+  assert.equal(assigned.status, 200);
+  assert.equal(assigned.body.handedOver, true);
+  assert.equal(assigned.body.draft.status, 'intern_editing');
   put = await t.api(I, 'PUT', `/api/drafts/${id}`, { formData: { program_name: 'Intern edit' } });
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.draft.form_data.program_name, 'Intern edit');

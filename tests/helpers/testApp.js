@@ -51,6 +51,10 @@ export async function startTestApp() {
 
   const app = createApp();
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  // Node closes an idle keep-alive connection after 5s, and a test that spends longer than that
+  // setting up (say, inserting thousands of log rows while other test files run alongside) would
+  // then send its next request down a connection the server has just closed: "fetch failed".
+  server.keepAliveTimeout = 120000;
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
   const createUser = async (name, role, { deactivated = false } = {}) => {

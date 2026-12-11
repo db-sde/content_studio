@@ -7,7 +7,7 @@ import { canEditField } from '../../src/utils/permissions.js';
 // JS) on the same effective schema the form shows, so the two can never disagree.
 // `schema`: the page's effective schema (admin field settings applied - see
 // config/fieldSettings.js and repositories/fieldSettingsRepo.js); defaults to the built-in one.
-export function canEditFieldServer(pageType, fieldKey, { role, draftStatus, allowInternAiEdit, isDraftOwner = true }, schema = schemas[pageType]) {
+export function canEditFieldServer(pageType, fieldKey, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }, schema = schemas[pageType]) {
   if (role === 'senior' || role === 'admin') return true;
 
   // An Intern may only edit drafts they own (see isDraftOwnerOrNotIntern in routes/drafts.js).
@@ -20,5 +20,5 @@ export function canEditFieldServer(pageType, fieldKey, { role, draftStatus, allo
   if (schema?.hiddenFieldKeys?.includes(fieldKey)) return false;
   const field = findSchemaField(schema, fieldKey);
   if (!field) return true;
-  return canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner });
+  return canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument });
 }

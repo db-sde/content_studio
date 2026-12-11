@@ -200,7 +200,7 @@ draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
       }
       let ownerChanged = false;
       // An approved draft may be reassigned here because this same move takes it out of Approved.
-      if (doAssign) ({ draft, ownerChanged } = await assignDraftTo(draft, assignTo, req.currentUser, { leavingApproved: moveStatus }));
+      if (doAssign) ({ draft, ownerChanged } = await assignDraftTo(draft, assignTo, req.currentUser, { leavingApproved: moveStatus, handOver: !targetStatus }));
       // The new intern was just told about the hand-off; a second "sent back to you" is noise.
       const notify = !(ownerChanged && targetStatus === 'intern_editing');
       if (seniorMove) await applyStatusAction(draft, seniorMove, req.currentUser, { message, notify });
@@ -357,7 +357,9 @@ draftsRouter.put('/:id', asyncRoute(async (req, res) => {
     role: req.currentUser.role,
     draftStatus: draft.status,
     allowInternAiEdit: !!draft.allow_intern_ai_edit,
-    isDraftOwner: isDraftOwnerOrNotIntern(req.currentUser, draft)
+    isDraftOwner: isDraftOwnerOrNotIntern(req.currentUser, draft),
+    // A micro app draft's text fields hold the Word document's text, which its Intern corrects.
+    fromDocument: draft.source === 'parser'
   };
 
   const schema = (await getEffectiveSchemas())[draft.page_type];
@@ -430,14 +432,18 @@ draftsRouter.patch('/:id/assign', asyncRoute(async (req, res) => {
   if (!['senior', 'admin'].includes(req.currentUser.role)) {
     const err = new Error('Only a senior or admin can assign drafts'); err.status = 403; throw err;
   }
-  const { draft: updated } = await assignDraftTo(draft, (req.body || {}).userId, req.currentUser);
-  res.json({ draft: updated });
+  const { draft: updated, handedOver } = await assignDraftTo(draft, (req.body || {}).userId, req.currentUser);
+  res.json({ draft: updated, handedOver });
 }));
 
 // Hands `draft` to an intern (userId) or clears the assignment (null), notifying the new and the
 // previous intern. Shared by the single-draft route and the bulk action. Returns { draft, ownerChanged }.
 // `leavingApproved`: the caller is moving the draft out of Approved in the same step (bulk move).
-async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = false } = {}) {
+// `handOver` (default on): a draft from the micro app still waiting in Senior Review, never yet sent on
+// by an intern, goes to Intern Editing when it's given to an intern - so the intern can work on it
+// straight away, as on a draft made here (which starts with its intern). Off when the caller moves the
+// draft somewhere itself (a bulk move with a status chosen). The result's `handedOver` says it happened.
+async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = false, handOver = true } = {}) {
   if (draft.status === 'approved' && !leavingApproved) {
     const err = new Error('An approved draft cannot be reassigned - reopen it first'); err.status = 409; throw err;
   }
@@ -455,11 +461,21 @@ async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = 
   }
 
   const previousOwnerId = getDraftOwnerId(draft);
-  const updated = await setDraftAssignee(draft.id, userId);
+  let updated = await setDraftAssignee(draft.id, userId);
   const newOwnerId = getDraftOwnerId(updated);
 
-  // Nothing to tell anyone if the owner didn't actually change (re-selecting the current intern).
-  if (newOwnerId !== previousOwnerId) {
+  // "Never sent on by an intern": the micro app credits its own Document Parser account (the draft's
+  // creator) as the submitter; an intern sending it to the Senior replaces that.
+  const neverWithIntern = !draft.submitted_by_user_id || draft.submitted_by_user_id === draft.created_by_user_id;
+  const handedOver = handOver && userId !== null && draft.source === 'parser' && draft.status === 'senior_review' && neverWithIntern;
+  if (handedOver) {
+    await updateDraftStatus(draft.id, 'intern_editing');
+    updated = await setDraftPriority(draft.id, false); // a first hand-over, not a "sent back"
+  }
+
+  // Nothing to tell anyone if the owner didn't actually change (re-selecting the current intern) -
+  // unless that re-selection just handed the draft over, which the intern needs to hear about.
+  if (newOwnerId !== previousOwnerId || handedOver) {
     const me = currentUser.id;
 
     // The new owner is told only for a real assignment to an intern - not for an unassign, where the
@@ -475,7 +491,7 @@ async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = 
 
     // The previous owner is told they lost it - but only if they were an (active) intern; a Senior or
     // Admin who created the draft was never "working on it" in that sense and loses nothing.
-    if (previousOwnerId !== me) {
+    if (previousOwnerId !== me && previousOwnerId !== newOwnerId) {
       const previousOwner = await getUserById(previousOwnerId);
       if (previousOwner && previousOwner.role === 'intern' && !previousOwner.deactivated_at) {
         const newOwner = target || await getUserById(newOwnerId);
@@ -492,7 +508,7 @@ async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = 
     }
   }
 
-  return { draft: updated, ownerChanged: newOwnerId !== previousOwnerId };
+  return { draft: updated, ownerChanged: newOwnerId !== previousOwnerId || handedOver, handedOver };
 }
 
 // Batch-generates the listed AI fields (only those the Admin's field settings make AI-generated,
