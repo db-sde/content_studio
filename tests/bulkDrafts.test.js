@@ -85,10 +85,48 @@ test('status only, intern only, and one draft failing doesn\'t stop the rest', a
   assert.equal((await bulk(admin, { ids: [a], action: 'move' })).status, 400);
 });
 
-test('a Senior can hand drafts to an intern but not set statuses; an Intern can do neither', async () => {
+test('a Senior moves drafts in bulk the ways they can one by one, never to Approved; an Intern can\'t', async () => {
+  const { completeSpecializationFormData } = await import('./helpers/testApp.js');
+  const complete = JSON.stringify(await completeSpecializationFormData());
+  const fill = (id) => t.query('UPDATE drafts SET form_data_json = $1 WHERE id = $2', [complete, id]);
+
+  // Senior Review -> Admin Review (needs the required fields, as for one draft).
+  const ready = await draft({ status: 'senior_review' });
+  await fill(ready);
+  const incomplete = await draft({ status: 'senior_review' });
+  const fromIntern = await draft({ status: 'intern_editing' });
+  const toAdmin = await bulk(senior, { ids: [ready, incomplete, fromIntern], action: 'move', targetStatus: 'admin_review' });
+  assert.equal(toAdmin.status, 200, JSON.stringify(toAdmin.body));
+  assert.deepEqual(toAdmin.body.done, [ready]);
+  assert.deepEqual(toAdmin.body.failed.map(f => [f.id, f.error]), [
+    [incomplete, 'This draft still has required fields missing'],
+    [fromIntern, 'A senior can\'t move a draft from Intern Editing to Admin Review - an Admin can']
+  ]);
+  assert.equal((await row(ready)).status, 'admin_review');
+  const toAdmins = (await t.query("SELECT COUNT(*)::int n FROM notifications WHERE draft_id = $1 AND type = 'sent_to_admin'", [ready])).rows[0].n;
+  assert.equal(toAdmins, 1, 'the Admins are told, as for one draft');
+
+  // Intern Editing -> Senior Review, and Senior Review -> back to Intern Editing with an intern.
+  await fill(fromIntern);
+  assert.deepEqual((await bulk(senior, { ids: [fromIntern], action: 'move', targetStatus: 'senior_review' })).body.done, [fromIntern]);
+  const parser = await draft({ status: 'senior_review', source: 'parser' }); // no intern yet
+  const back = await bulk(senior, { ids: [incomplete, parser], action: 'move', targetStatus: 'intern_editing', assignTo: harshita.id });
+  assert.deepEqual(back.body.done, [incomplete, parser]);
+  for (const id of [incomplete, parser]) assert.deepEqual([(await row(id)).status, (await row(id)).assigned_to_user_id], ['intern_editing', harshita.id]);
+  assert.deepEqual((await notesFor(harshita, [incomplete, parser])).map(n => n.type), ['assigned_to_intern', 'assigned_to_intern'], 'told once each');
+
+  // A refused move changes nothing - not even the intern it would have assigned.
+  const atAdmin = await draft({ status: 'admin_review', assignedTo: mistu });
+  const refused = await bulk(senior, { ids: [atAdmin], action: 'move', targetStatus: 'intern_editing', assignTo: harshita.id });
+  assert.match(refused.body.failed[0].error, /can't move a draft from Admin Review to Intern Editing/);
+  assert.equal((await row(atAdmin)).assigned_to_user_id, mistu.id);
+  const parserNoIntern = await draft({ status: 'senior_review', source: 'parser' });
+  assert.match((await bulk(senior, { ids: [parserNoIntern], action: 'move', targetStatus: 'intern_editing' })).body.failed[0].error, /assign it to an intern/);
+
+  assert.equal((await bulk(senior, { ids: [ready], action: 'move', targetStatus: 'approved' })).status, 403);
   const a = await draft({ status: 'senior_review' });
   assert.deepEqual((await bulk(senior, { ids: [a], action: 'move', assignTo: harshita.id })).body.done, [a]);
-  assert.equal((await bulk(senior, { ids: [a], action: 'move', targetStatus: 'intern_editing' })).status, 403);
+  assert.equal((await bulk(harshita, { ids: [a], action: 'move', targetStatus: 'senior_review' })).status, 403);
   assert.equal((await bulk(harshita, { ids: [a], action: 'move', assignTo: harshita.id })).status, 403);
   assert.equal((await bulk(null, { ids: [a], action: 'delete' })).status, 401);
 });

@@ -129,13 +129,22 @@ draftsRouter.post('/', asyncRoute(async (req, res) => {
 // checked by the same rules as its single-draft action, so one draft failing (say, required fields
 // missing for Approved) doesn't stop the rest. Body: { ids, action, ... }:
 //   - action 'delete': deletes them (an Intern only their own, as for a single draft).
-//   - action 'move': `targetStatus` (Admin only) and/or `assignTo` (an intern's user id, or null to
-//     clear the assignment; Senior/Admin). Both together hand drafts to an intern at a stage - e.g.
+//   - action 'move': `targetStatus` and/or `assignTo` (an intern's user id, or null to clear the
+//     assignment). An Admin can move a draft to any status; a Senior only the ways they can move one
+//     draft (Intern Editing -> Senior Review -> Admin Review, or back to Intern Editing), never to
+//     Approved. Both together hand drafts to an intern at a stage - e.g.
 //     "Intern Editing, with Harshita". The intern is assigned first (a draft from the micro app
 //     can't go to Intern Editing without one), which is allowed for an approved draft too because
 //     the same move takes it out of Approved. The intern is told once per draft, not twice.
 // Returns { done: [id], unchanged: [id], failed: [{ id, error }] }.
 const BULK_LIMIT = 500;
+// The status moves a Senior can make one draft at a time, as the named action each one is.
+const SENIOR_MOVES = {
+  'intern_editing>senior_review': 'send-to-senior',
+  'senior_review>admin_review': 'send-to-admin',
+  'senior_review>intern_editing': 'revert-to-intern'
+};
+const STATUS_WORDS = { intern_editing: 'Intern Editing', senior_review: 'Senior Review', admin_review: 'Admin Review', approved: 'Approved' };
 draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
   const { ids, action, targetStatus, message } = req.body || {};
   const hasAssign = Object.prototype.hasOwnProperty.call(req.body || {}, 'assignTo');
@@ -151,11 +160,11 @@ draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
     if (!targetStatus && !hasAssign) {
       const err = new Error('Choose a status, an intern, or both'); err.status = 400; throw err;
     }
-    if (targetStatus && role !== 'admin') {
-      const err = new Error('Only an admin can directly set a draft\'s status'); err.status = 403; throw err;
-    }
     if (targetStatus && !DRAFT_STATUSES.includes(targetStatus)) {
       const err = new Error(`targetStatus must be one of: ${DRAFT_STATUSES.join(', ')}`); err.status = 400; throw err;
+    }
+    if (targetStatus === 'approved' && role !== 'admin') {
+      const err = new Error('Only an admin can approve drafts'); err.status = 403; throw err;
     }
     if (hasAssign && targetStatus === 'approved') {
       const err = new Error('An approved draft has no intern - choose another status to assign an intern'); err.status = 400; throw err;
@@ -179,11 +188,23 @@ draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
       const sameAssignee = hasAssign && (draft.assigned_to_user_id ?? null) === (assignTo === null ? null : Number(assignTo));
       const doAssign = hasAssign && !sameAssignee;
       if (!moveStatus && !doAssign) { unchanged.push(id); continue; }
+      // A Senior moves drafts only the ways they can one by one (SENIOR_MOVES), checked before
+      // anything changes - with the intern this move assigns, if any, already counted.
+      let seniorMove = null;
+      if (moveStatus && role !== 'admin') {
+        seniorMove = SENIOR_MOVES[`${draft.status}>${targetStatus}`];
+        if (!seniorMove) {
+          const err = new Error(`A senior can't move a draft from ${STATUS_WORDS[draft.status]} to ${STATUS_WORDS[targetStatus]} - an Admin can`); err.status = 403; throw err;
+        }
+        await checkStatusAction(doAssign ? { ...draft, assigned_to_user_id: assignTo === null ? null : Number(assignTo) } : draft, seniorMove, req.currentUser);
+      }
       let ownerChanged = false;
       // An approved draft may be reassigned here because this same move takes it out of Approved.
       if (doAssign) ({ draft, ownerChanged } = await assignDraftTo(draft, assignTo, req.currentUser, { leavingApproved: moveStatus }));
       // The new intern was just told about the hand-off; a second "sent back to you" is noise.
-      if (moveStatus) await adminSetStatus(draft, targetStatus, req.currentUser, { message, notify: !(ownerChanged && targetStatus === 'intern_editing') });
+      const notify = !(ownerChanged && targetStatus === 'intern_editing');
+      if (seniorMove) await applyStatusAction(draft, seniorMove, req.currentUser, { message, notify });
+      else if (moveStatus) await adminSetStatus(draft, targetStatus, req.currentUser, { message, notify });
       done.push(id);
     } catch (e) {
       if (!e.status || e.status >= 500) console.error(`[drafts] bulk ${action} failed for ${id}:`, e.message);
@@ -680,48 +701,61 @@ draftsRouter.patch('/:id/status', asyncRoute(async (req, res) => {
     return;
   }
 
+  res.json({ draft: await applyStatusAction(draft, action, req.currentUser, { message }) });
+}));
+
+// The checks for one of the named STATUS_ACTIONS, by this user on this draft - the same errors
+// whether it comes from the single-draft route or the bulk action, which checks before changing
+// anything (so a refused move never leaves a half-done draft). Returns the action's spec.
+async function checkStatusAction(draft, action, currentUser) {
   const spec = STATUS_ACTIONS[action];
   if (!spec) {
     const err = new Error(`action must be one of: ${Object.keys(STATUS_ACTIONS).join(', ')}, admin-set-status`); err.status = 400; throw err;
   }
-  const permitted = spec.allowed.some(a => a.role === req.currentUser.role && a.from === draft.status);
+  const permitted = spec.allowed.some(a => a.role === currentUser.role && a.from === draft.status);
   if (!permitted) {
-    const err = new Error(`A ${req.currentUser.role} may not perform "${action}" while this draft is "${draft.status}"`); err.status = 403; throw err;
+    const err = new Error(`A ${currentUser.role} may not perform "${action}" while this draft is "${draft.status}"`); err.status = 403; throw err;
   }
   // An Intern can only hand off a draft that is theirs - without this, any Intern could push
   // another Intern's half-finished specialization to the Senior.
-  assertCanActAsOwner(req.currentUser, draft);
+  assertCanActAsOwner(currentUser, draft);
   assertHasInternBeforeIntern(draft, spec.newStatus);
   // An Intern sending on isn't held up by fields only a Senior/Admin may fill; approval still is.
   if (spec.requiresComplete && !validateState(draft.form_data, draft.page_type, {
     schema: (await getEffectiveSchemas())[draft.page_type],
-    skipField: fieldsOutOfInternReach({ role: req.currentUser.role, draftStatus: draft.status })
+    skipField: fieldsOutOfInternReach({ role: currentUser.role, draftStatus: draft.status })
   }).isValid) {
     const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
   }
+  return spec;
+}
 
-  let updated = await updateDraftStatus(req.params.id, spec.newStatus);
-  if (action === 'send-to-senior') updated = await setDraftSubmittedBy(req.params.id, req.currentUser.id);
+// Performs a named status action (after checkStatusAction). `notify: false` skips the notification
+// (the bulk action does when the same move also handed the draft to a new intern, who was told already).
+async function applyStatusAction(draft, action, currentUser, { message = null, notify = true } = {}) {
+  const spec = await checkStatusAction(draft, action, currentUser);
 
-  if (spec.priority === 'set') updated = await setDraftPriority(req.params.id, true);
-  else if (spec.priority === 'clear') updated = await setDraftPriority(req.params.id, false);
+  let updated = await updateDraftStatus(draft.id, spec.newStatus);
+  if (action === 'send-to-senior') updated = await setDraftSubmittedBy(draft.id, currentUser.id);
+
+  if (spec.priority === 'set') updated = await setDraftPriority(draft.id, true);
+  else if (spec.priority === 'clear') updated = await setDraftPriority(draft.id, false);
 
   await upsertDirectoryIfApproved(draft, updated);
 
-  if (spec.notify) {
-    const { type, recipientRole, recipientUserId } = spec.notify(draft);
+  if (spec.notify && notify) {
+    const { type, recipientRole, recipientUserId } = spec.notify(updated);
     await createNotification({
       draftId: draft.id,
       type,
       message: message ? String(message).slice(0, 2000) : null,
-      createdByUserId: req.currentUser.id,
+      createdByUserId: currentUser.id,
       recipientRole,
       recipientUserId
     });
   }
-
-  res.json({ draft: updated });
-}));
+  return updated;
+}
 
 // PLACEHOLDER export format — the plan's Phase 7 explicitly defers the exact "Download Complete
 // Data" file shape to a later product decision. Until that's confirmed, this ships a fuller JSON

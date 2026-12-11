@@ -6,6 +6,10 @@ import { useToast } from '../context/ToastContext';
 const KEEP = '';
 const UNASSIGN = 'none';
 const MOVE_STATUSES = ['intern_editing', 'senior_review', 'admin_review', 'approved'];
+// A Senior moves drafts in bulk the ways they can one by one - Intern Editing -> Senior Review ->
+// Admin Review, or back to Intern Editing - never to Approved (the server checks each draft).
+const SENIOR_MOVE_STATUSES = ['intern_editing', 'senior_review', 'admin_review'];
+const SENIOR_MOVES_HINT = 'Seniors can send drafts on (Intern Editing → Senior Review → Admin Review) or back to Intern Editing from Senior Review. Other moves are an Admin\'s.';
 
 // What a bulk action did, as one toast: "12 updated, 1 failed - first: ...".
 function report(toast, verb, { done, unchanged, failed }) {
@@ -23,8 +27,8 @@ const listOf = (drafts, titleOf) => {
 // The bar above the Saved Drafts table while drafts are ticked (Senior and Admin). Acts only on
 // `selected` - ticked drafts still shown under the current search and filters; ticked ones a filter
 // has since hidden are left out and counted in `hiddenCount`, so nothing off screen is touched.
-//   - Move to a status (Admin) and/or hand to an intern (Senior/Admin) in one go - e.g. Intern
-//     Editing with a particular intern.
+//   - Move to a status and/or hand to an intern in one go - e.g. Intern Editing with a particular
+//     intern. An Admin can move to any status; a Senior the moves they can make one by one.
 //   - Approve / Publish (Admin; `onApprove` / `onPublish`, the existing one-by-one actions).
 //   - Delete the selected drafts.
 // `busy`: a bulk action is running (the parent shows its progress); `track(label, total, work)` runs
@@ -66,7 +70,7 @@ export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLab
     else if (intern !== KEEP) { payload.assignTo = Number(intern); parts.push(`assign them to ${internName}`); }
     onConfirm({
       title: `Update ${ids.length} draft${ids.length === 1 ? '' : 's'}?`,
-      message: `This will ${parts.join(' and ')}: ${listOf(selected, titleOf)}.${payload.assignTo ? ' The intern is notified.' : ''}`,
+      message: `This will ${parts.join(' and ')}: ${listOf(selected, titleOf)}.${payload.assignTo ? ' The intern is notified.' : ''}${!isAdmin && payload.targetStatus ? ' Any draft a Senior can\'t move that way stays as it is, and the result says why.' : ''}`,
       confirmLabel: 'Apply',
       onConfirm: () => run(payload, 'updated', `Updating ${ids.length} draft${ids.length === 1 ? '' : 's'}`)
     });
@@ -91,12 +95,17 @@ export const BulkActionsBar = ({ role, selected, hiddenCount, titleOf, statusLab
 
       <span className="w-px h-5 bg-border mx-1" />
 
-      {isAdmin && (
-        <select value={status} onChange={(e) => { setStatus(e.target.value); if (e.target.value === 'approved') setIntern(KEEP); }} disabled={disabled} className={selectClass} aria-label="Move to status">
-          <option value={KEEP}>Status: keep as is</option>
-          {MOVE_STATUSES.map(s => <option key={s} value={s}>Move to {statusLabels[s]}</option>)}
-        </select>
-      )}
+      <select
+        value={status}
+        onChange={(e) => { setStatus(e.target.value); if (e.target.value === 'approved') setIntern(KEEP); }}
+        disabled={disabled}
+        className={selectClass}
+        aria-label="Move to status"
+        title={isAdmin ? undefined : SENIOR_MOVES_HINT}
+      >
+        <option value={KEEP}>Status: keep as is</option>
+        {(isAdmin ? MOVE_STATUSES : SENIOR_MOVE_STATUSES).map(s => <option key={s} value={s}>Move to {statusLabels[s]}</option>)}
+      </select>
       {/* Approved drafts have no intern: choosing Approved puts this back to "keep". */}
       <select value={intern} onChange={(e) => setIntern(e.target.value)} disabled={disabled || status === 'approved'} className={selectClass} aria-label="Assign to intern">
         <option value={KEEP}>Intern: keep as is</option>
