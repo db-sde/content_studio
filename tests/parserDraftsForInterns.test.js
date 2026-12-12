@@ -142,3 +142,13 @@ test('migration 016 hands over micro app drafts given to an intern before assign
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.skippedKeys, undefined);
 });
+
+test('in bulk, re-picking the intern a waiting micro app draft already has hands it over', async () => {
+  const id = await parserDraft({ assignedTo: harshita });
+  const r = await t.api(senior, 'POST', '/api/drafts/bulk', { ids: [id], action: 'move', assignTo: harshita.id });
+  assert.deepEqual(r.body.done, [id], JSON.stringify(r.body));
+  assert.equal((await row(id)).status, 'intern_editing');
+  // Nothing left to do the second time.
+  const again = await t.api(senior, 'POST', '/api/drafts/bulk', { ids: [id], action: 'move', assignTo: harshita.id });
+  assert.deepEqual(again.body.unchanged, [id]);
+});

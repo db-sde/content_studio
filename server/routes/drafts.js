@@ -186,7 +186,8 @@ draftsRouter.post('/bulk', asyncRoute(async (req, res) => {
       }
       const moveStatus = targetStatus && targetStatus !== draft.status;
       const sameAssignee = hasAssign && (draft.assigned_to_user_id ?? null) === (assignTo === null ? null : Number(assignTo));
-      const doAssign = hasAssign && !sameAssignee;
+      // Re-picking a micro app draft's intern still hands it over (see assignDraftTo), as in the Intern column.
+      const doAssign = hasAssign && (!sameAssignee || (!targetStatus && assignTo !== null && awaitsHandOver(draft)));
       if (!moveStatus && !doAssign) { unchanged.push(id); continue; }
       // A Senior moves drafts only the ways they can one by one (SENIOR_MOVES), checked before
       // anything changes - with the intern this move assigns, if any, already counted.
@@ -436,6 +437,14 @@ draftsRouter.patch('/:id/assign', asyncRoute(async (req, res) => {
   res.json({ draft: updated, handedOver });
 }));
 
+// A micro app draft still waiting in Senior Review that no intern has sent on yet - the micro app credits
+// its own Document Parser account (the draft's creator) as the submitter; an intern sending it on
+// replaces that. Giving one to an intern hands it over to them (assignDraftTo).
+function awaitsHandOver(draft) {
+  const neverWithIntern = !draft.submitted_by_user_id || draft.submitted_by_user_id === draft.created_by_user_id;
+  return draft.source === 'parser' && draft.status === 'senior_review' && neverWithIntern;
+}
+
 // Hands `draft` to an intern (userId) or clears the assignment (null), notifying the new and the
 // previous intern. Shared by the single-draft route and the bulk action. Returns { draft, ownerChanged }.
 // `leavingApproved`: the caller is moving the draft out of Approved in the same step (bulk move).
@@ -466,8 +475,7 @@ async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = 
 
   // "Never sent on by an intern": the micro app credits its own Document Parser account (the draft's
   // creator) as the submitter; an intern sending it to the Senior replaces that.
-  const neverWithIntern = !draft.submitted_by_user_id || draft.submitted_by_user_id === draft.created_by_user_id;
-  const handedOver = handOver && userId !== null && draft.source === 'parser' && draft.status === 'senior_review' && neverWithIntern;
+  const handedOver = handOver && userId !== null && awaitsHandOver(draft);
   if (handedOver) {
     await updateDraftStatus(draft.id, 'intern_editing');
     updated = await setDraftPriority(draft.id, false); // a first hand-over, not a "sent back"
