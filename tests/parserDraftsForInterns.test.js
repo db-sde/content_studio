@@ -4,6 +4,7 @@
 import './helpers/env.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { startTestApp } from './helpers/testApp.js';
 import { canEditField, getLockReason } from '../src/utils/permissions.js';
 
@@ -121,4 +122,23 @@ test('the field rule itself: document text is the intern\'s while the draft is t
   assert.equal(canEditField(ai, { ...ctx, fromDocument: true, isDraftOwner: false }), false);
   assert.equal(canEditField(ai, { ...ctx, fromDocument: true, draftStatus: 'senior_review' }), false);
   assert.equal(canEditField({ key: 'x', internWritable: false }, { ...ctx, fromDocument: true }), false, 'Senior-only fields stay Senior-only');
+});
+
+test('migration 016 hands over micro app drafts given to an intern before assigning did', async () => {
+  const stuck = await parserDraft({ assignedTo: harshita });                         // the case: left in Senior Review
+  const sentOn = await parserDraft({ assignedTo: harshita, submittedBy: harshita.id }); // the Senior is reviewing it
+  const noIntern = await parserDraft();                                              // no one to hand it to
+  const gone = await t.createUser('Parser Gone', 'intern');
+  await t.query("UPDATE users SET deactivated_at = '2026-12-01T00:00:00Z' WHERE id = $1", [gone.id]);
+  const toGone = await parserDraft({ assignedTo: gone });
+  const sql = readFileSync(new URL('../server/db/migrations_pg/016_parser_drafts_to_their_interns.sql', import.meta.url), 'utf8');
+  await t.query(sql);
+  await t.query(sql); // safe to re-run
+  assert.equal((await row(stuck)).status, 'intern_editing');
+  for (const id of [sentOn, noIntern, toGone]) assert.equal((await row(id)).status, 'senior_review', id);
+
+  // ...and its intern can now edit it and send it to the Senior.
+  const put = await t.api(harshita, 'PUT', `/api/drafts/${stuck}`, { formData: { about_content: 'Fixed by Harshita.' } });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(put.body.skippedKeys, undefined);
 });

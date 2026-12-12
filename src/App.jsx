@@ -2713,6 +2713,13 @@ function ContentStudioApp() {
                     >
                       Send to Senior
                     </button>
+                    {/* Says what's holding "Send to Senior" back - a greyed-out button alone reads as
+                        "I'm not allowed to", when it's usually one required field still empty. */}
+                    {!currentValidation.isValid && (
+                      <span className="text-[10px] text-gray-300 font-medium max-w-xs truncate" title={currentValidation.errors.join('\n')}>
+                        Fill first: {currentValidation.errors.join(' · ')}
+                      </span>
+                    )}
                   </>
                 )}
 
