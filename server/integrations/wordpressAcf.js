@@ -1,4 +1,5 @@
 import { cleanSummaryHtml } from '../../src/config/summaryPages.js';
+import { syllabusIntroFrom, plainTextOf } from '../../src/config/schemas.js';
 
 // Turns a draft's exported fields (src/config/schemas.js's transformToACF) into the "acf" object the
 // DegreeBaba WordPress site accepts. Pure functions - no network - so every rule is unit-tested
@@ -78,6 +79,7 @@ const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'",
 const decodeEntities = (s) => s.replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, e) => ENTITIES[e]);
 export const htmlToText = (html) => decodeEntities(String(html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ''))
   .replace(/\s+/g, ' ').trim();
+const hasSemesterRows = (years) => Array.isArray(years) && years.some(y => Array.isArray(y?.semesters) && y.semesters.length);
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // A repeater whose WordPress field is a single rich-text block: one <li> per row, "Title: description".
@@ -401,6 +403,14 @@ export function mapToWordPress(acf, pageType) {
   // the AI-written Syllabus Content only when it's empty.
   if (pageType === 'specialization' && htmlToText(acf?.syllabus_section_paragraph)) {
     fields.syllabus_content = acf.syllabus_section_paragraph;
+  } else if (pageType === 'specialization' && plainTextOf(fields.syllabus_content) && hasSemesterRows(fields.academic_years)) {
+    // No paragraph: Syllabus Content shows above the semesters instead. When it holds the semesters
+    // itself (a Micro App draft's is the document's whole syllabus), only its intro goes - the
+    // semesters are already shown below it.
+    const intro = syllabusIntroFrom(fields.syllabus_content);
+    if (plainTextOf(intro) !== plainTextOf(fields.syllabus_content)) {
+      fields.syllabus_content = intro.split(/\n\n/).filter(Boolean).map(p => `<p>${escapeHtml(p)}</p>`).join('');
+    }
   }
   for (const [source, targets] of Object.entries(DERIVED[pageType] || {})) {
     for (const [wpKey, derive] of targets) {

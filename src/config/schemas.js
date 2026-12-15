@@ -880,6 +880,48 @@ const cleanRepeater = (rows = [], subfields) => {
     });
 };
 
+// ── Syllabus Section Paragraph: the intro shown above the semesters ──────────────────────────────
+// The Micro App fills it from Syllabus Content: everything before the first <h3>/<h4> "Year…" or
+// "Semester…" heading. When the semesters are marked any other way (bold "Semester 1" lines,
+// "Semester I: …" paragraphs, "Core Courses" headings, lists only), it takes every paragraph - or,
+// with no paragraphs at all, the whole syllabus as one line - so the page showed the syllabus twice.
+const SYLLABUS_BLOCK_LABEL = /^\s*(?:(?:first|second|third|fourth|fifth|sixth|seventh|eighth|1st|2nd|3rd|[4-8]th)\s+(?:semester|sem|year|term|trimester)\b|(?:semester|sem|year|term|trimester)\s*[-–:.]?\s*(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight)\b)/i;
+const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ' };
+export const plainTextOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ')
+  .replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, e) => HTML_ENTITIES[e]).replace(/\s+/g, ' ').trim();
+
+// The paragraphs of a syllabus before its first semester / year / subject group, as plain text
+// (one blank line between paragraphs). '' when it starts straight with the semesters.
+export function syllabusIntroFrom(html) {
+  const paras = [];
+  for (const m of String(html || '').matchAll(/<(p|h[1-6]|ul|ol|table)\b[^>]*>([\s\S]*?)<\/\1>/gi)) {
+    if (m[1].toLowerCase() !== 'p') break;
+    const text = plainTextOf(m[2]);
+    if (!text) continue;
+    if (SYLLABUS_BLOCK_LABEL.test(text)) break;
+    // A short, all-bold line: a title before the intro (skipped), or a group label after it (stop).
+    if (text.length <= 80 && /^\s*<(strong|b)\b[^>]*>[\s\S]*<\/\1>\s*:?\s*$/i.test(m[2])) {
+      if (paras.length) break;
+      continue;
+    }
+    paras.push(text);
+  }
+  return paras.join('\n\n');
+}
+
+// A Syllabus Section Paragraph copied out of the draft's own Syllabus Content but running past its
+// intro (into the semesters and subjects) is cut back to the intro - or emptied when the syllabus
+// has none. One written separately, or already just the intro, is returned as it is.
+export function repairSyllabusIntro(paragraph, syllabusContent) {
+  const text = plainTextOf(paragraph);
+  if (!text || typeof paragraph !== 'string' || !plainTextOf(syllabusContent)) return paragraph;
+  const content = plainTextOf(syllabusContent).toLowerCase();
+  const chunks = paragraph.split(/\n\s*\n/).map(plainTextOf).filter(Boolean);
+  if (!chunks.every(chunk => content.includes(chunk.toLowerCase()))) return paragraph;
+  const intro = syllabusIntroFrom(syllabusContent);
+  return plainTextOf(intro).length < text.length ? intro : paragraph;
+}
+
 // Applied once when an existing draft is opened: title-cases headings (see normalizeHeadingFields)
 // and gives any syllabus row that has subjects but no semester label its default "Semester I/II/...".
 // New rows already get their label at creation time (RepeaterBuilder); this only catches drafts
@@ -890,6 +932,11 @@ export const normalizeLoadedFormData = (formData, pageType) => {
   let out = normalizeHeadingFields(formData);
   const schema = schemas[pageType];
   if (!schema) return out;
+  // Drafts imported from the Micro App before the intro was cut back (repairSyllabusIntro).
+  if (out.syllabus_section_paragraph) {
+    const intro = repairSyllabusIntro(out.syllabus_section_paragraph, out.syllabus_content);
+    if (intro !== out.syllabus_section_paragraph) out = { ...out, syllabus_section_paragraph: intro };
+  }
 
   schema.sections.forEach(sec => sec.fields.forEach(field => {
     if (field.type !== 'REPEATER' || !Array.isArray(out[field.key])) return;
@@ -942,6 +989,10 @@ export const transformToACF = (state, pageType, schema = schemas[pageType]) => {
       }
     });
   });
+  // A draft published without being opened since the Micro App filled it (see normalizeLoadedFormData).
+  if (output.syllabus_section_paragraph) {
+    output.syllabus_section_paragraph = repairSyllabusIntro(output.syllabus_section_paragraph, state.syllabus_content);
+  }
 
   return output;
 };
