@@ -96,6 +96,39 @@ export function publishToWordPress(id) {
   return postJSON(`/api/drafts/${id}/publish-to-wordpress`, {});
 }
 
+// Hero / Certificate images (server/routes/draftImages.js): whether uploads are possible, the limits,
+// and the details of each uploaded file - { configured, notConfiguredMessage, maxBytes, extensions, images }.
+export function getDraftImages(id) {
+  return getJSON(`/api/drafts/${id}/images`);
+}
+
+// Uploads one image into one image field; resolves { url, image, draft }. `onProgress(fraction)` as the
+// file goes up (XMLHttpRequest: fetch can't report upload progress). `signal` cancels it.
+export function uploadDraftImage(id, fieldKey, file, { onProgress, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/drafts/${id}/images/${encodeURIComponent(fieldKey)}`);
+    xhr.withCredentials = true;
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.response);
+      const message = xhr.response?.error
+        || ([502, 503, 504].includes(xhr.status) ? 'The server was starting up and didn\'t answer in time. Try again in a minute.' : `Upload failed (${xhr.status})`);
+      const err = new Error(message);
+      err.status = xhr.status;
+      err.code = xhr.response?.code;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error('Couldn\'t reach the server. Check the connection and try again.'));
+    xhr.onabort = () => { const err = new Error('Upload cancelled'); err.name = 'AbortError'; reject(err); };
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true });
+    const form = new FormData();
+    form.append('file', file);
+    xhr.send(form);
+  });
+}
+
 // Blog & Category Summary: uploads the Word file and returns { draft, existed, seoError }.
 // `uploadKey` identifies this file (name, size, date) so sending it twice returns the same draft.
 export function uploadSummaryDocument({ file, pageType, uploadKey }) {

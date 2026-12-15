@@ -32,6 +32,7 @@ import { BulkActionsBar } from './components/BulkActionsBar';
 import { BulkProgress } from './components/BulkProgress';
 import { runBulkInChunks } from './utils/bulkInChunks';
 import { FieldTags } from './components/FieldTags';
+import ImageField from './components/ImageField';
 import { FieldSettingsPanel } from './screens/FieldSettingsPanel';
 import { buildEffectiveSchemas, withCustomFields, aiFieldsOf, aiFactsOf, aiOutputFormatOf, fieldsOutOfInternReach } from './config/fieldSettings';
 import * as fieldSettingsClient from './services/fieldSettingsClient';
@@ -889,6 +890,26 @@ function ContentStudioApp() {
   // This page type's AI fields under the Admin's field settings, in the shape the batch endpoint takes.
   const getAiAssistFieldsForGeneration = () => aiFieldsOf(effectiveSchemas[activePageType]);
 
+  // The open draft's Hero / Certificate images: whether uploads are possible (Cloudinary set up), the
+  // limits, and each uploaded file's details (see ImageField). Fetched once per draft opened.
+  const [draftImages, setDraftImages] = useState(null);
+  useEffect(() => {
+    if (!activeDraftId) return undefined;
+    let cancelled = false;
+    draftsClient.getDraftImages(activeDraftId)
+      .then(info => { if (!cancelled) setDraftImages({ ...info, draftId: activeDraftId }); })
+      .catch(e => console.error('Error loading draft images', e));
+    return () => { cancelled = true; };
+  }, [activeDraftId]);
+  const imageInfo = draftImages?.draftId === activeDraftId ? draftImages : null;
+  const handleImageUploaded = (fieldKey, { url, image }) => {
+    // The server has already stored it on the draft; this keeps the form (and its autosave) in step.
+    handleFieldChange(fieldKey, url);
+    setDraftImages(prev => (prev && prev.draftId === activeDraftId
+      ? { ...prev, images: [...(prev.images || []).filter(i => i.url !== url), image] }
+      : prev));
+  };
+
   // Real running cost total, computed server-side from this draft's actual generation/evaluation
   // rows. Refreshed after any action that spends tokens (batch generate, per-field regenerate).
   const refreshCostSummary = async () => {
@@ -1057,7 +1078,7 @@ function ContentStudioApp() {
     if (!activeDraftId || isPublishing) return;
     setIsPublishing(true);
     try {
-      const { draft, skipped = [], recreated, chatbot } = await draftsClient.publishToWordPress(activeDraftId);
+      const { draft, skipped = [], recreated, chatbot, images = [], imageWarnings = [] } = await draftsClient.publishToWordPress(activeDraftId);
       dispatch({ type: ACTIONS.SET_WORDPRESS_URL, payload: { wordpressUrl: draft.wordpress_url } });
       refreshDraftsList();
       toast.success(recreated
@@ -1066,6 +1087,11 @@ function ContentStudioApp() {
       // What had no matching field on the WordPress site (or no page to link to yet) - published
       // without it, so the Admin knows what to add there by hand.
       if (skipped.length) toast.info(`Not sent to WordPress: ${skipped.join('; ')}`, 20000);
+      // The Hero / Certificate images: which went on the page, and which couldn't (the page is live without those).
+      const attached = images.filter(i => i.status === 'uploaded' || i.status === 'reused')
+        .map(i => (i.field === 'hero_image' ? 'hero image (Featured Image)' : 'certificate image'));
+      if (attached.length) toast.info(`Images attached: ${attached.join(' and ')}.`);
+      if (imageWarnings.length) toast.error(`Published, but ${imageWarnings.join('; ')}. Publish again to retry.`, 20000);
       // The chatbot's copy goes in the background; say so, or why it wasn't sent.
       if (chatbot?.status === 'queued') toast.info('Also sent to the chatbot - it updates its catalog within a few minutes.');
       else if (chatbot?.status === 'skipped' && chatbot.reason && !/only takes/.test(chatbot.reason)) toast.info(`Not sent to the chatbot: ${chatbot.reason}.`, 12000);
@@ -1467,6 +1493,12 @@ function ContentStudioApp() {
       const normalized = normalizeKey(rawKey);
       const field = fieldsByKey[normalized] || fieldsByLabel[normalized];
       if (!field) {
+        unmatched.push(rawKey);
+        return;
+      }
+
+      // Images are uploaded in their field, never pasted in as an address.
+      if (field.type === 'IMAGE') {
         unmatched.push(rawKey);
         return;
       }
@@ -3065,6 +3097,22 @@ function ContentStudioApp() {
                           error={isInvalid ? `${field.label} is required` : null}
                           disabled={locked}
                           labelSuffix={lockReason}
+                        />
+                      )}
+
+                      {field.type === 'IMAGE' && (
+                        <ImageField
+                          field={field}
+                          value={value}
+                          draftId={activeDraftId}
+                          disabled={locked || !activeDraftId}
+                          lockReason={lockReason}
+                          uploadInfo={imageInfo}
+                          meta={imageInfo?.images?.find(i => i.url === value)}
+                          aspect={key === 'certificate_image' ? 'certificate' : 'video'}
+                          onUploaded={(result) => handleImageUploaded(key, result)}
+                          onRemove={() => handleFieldChange(key, '')}
+                          onConfirm={setConfirmModal}
                         />
                       )}
 
