@@ -224,3 +224,22 @@ test('sent back to an intern: the intern it is assigned to can edit it', async (
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(put.body.draft.form_data.program_name, 'Intern edit');
 });
+
+test('the micro app\'s uploaded images fill the Hero / Certificate Image fields instead of "Not imported"', async () => {
+  const hero = 'https://res.cloudinary.com/degreebaba/image/upload/v1/degreebaba/amity-hero.jpg';
+  const certificate = 'https://res.cloudinary.com/degreebaba/image/upload/v1/degreebaba/amity-certificate.png';
+  for (const pageType of ['course', 'specialization']) {
+    const name = pageType === 'course' ? { program_name: 'Online MBA' } : { spec_name: 'Online MBA in HR' };
+    const res = await send({ pageType, uploadId: `images-${pageType}`, payload: { ...name, university_name: 'Amity University Online', hero_image: hero, certificate_image: certificate } });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    const draft = (await t.api(S, 'GET', `/api/drafts/${res.body.draftId}`)).body.draft;
+    assert.equal(draft.form_data.hero_image, hero);
+    assert.equal(draft.form_data.certificate_image, certificate);
+    const remark = (await t.query("SELECT message FROM notifications WHERE draft_id = $1 AND type = 'sent_to_senior'", [res.body.draftId])).rows[0].message;
+    assert.doesNotMatch(remark, /Not imported[^\n]*(hero_image|certificate_image)/);
+  }
+  // A university page has a hero image but no certificate image: that one stays "Not imported".
+  const { formData, unmapped } = toFormData('university', { university_name: 'Amity University Online', hero_image: hero, certificate_image: certificate });
+  assert.equal(formData.hero_image, hero);
+  assert.deepEqual(unmapped, ['certificate_image']);
+});

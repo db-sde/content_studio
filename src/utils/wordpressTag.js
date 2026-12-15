@@ -5,13 +5,13 @@ const listOf = (keys) => (keys.length > 2 ? `${keys.slice(0, 2).join(', ')} +${k
 export function wordpressTagOf(target, checkedLive) {
   if (!target) return null;
   if (target.kind === 'internal') return { tone: 'muted', text: 'Not sent to WordPress', title: 'Notes for the AI only - never shown on the page' };
-  if (target.kind === 'featured_image') return { tone: 'muted', text: 'Not sent to WordPress', title: 'Attach it in WordPress as the page\'s Featured Image' };
+  if (target.kind === 'featured_image') return { tone: 'ok', text: '→ WordPress: Featured image', title: 'Uploaded to the WordPress media library when published, and set as the page\'s Featured Image' };
   const missing = target.missing || [];
   const present = target.wpKeys.filter(k => !missing.includes(k));
   if (!present.length) {
     return { tone: 'warn', text: `Missing on WordPress: ${listOf(target.wpKeys)}`, title: 'Sent to this ACF field, but the WordPress site has no such field yet - ask the WordPress developer to add it' };
   }
-  const suffix = target.kind === 'linked' ? ' (page link)' : '';
+  const suffix = target.kind === 'linked' ? ' (page link)' : target.kind === 'image' ? ' (image)' : '';
   const title = [
     `Sent to the ACF field${present.length > 1 ? 's' : ''} ${present.join(', ')}${suffix}`,
     missing.length ? `Not on WordPress yet: ${missing.join(', ')}` : '',

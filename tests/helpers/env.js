@@ -22,7 +22,11 @@ const SAFE_ENV = {
   IMAGE_PIPELINE_URL: 'http://127.0.0.1:9',
   WORDPRESS_SITE_URL: '',
   WORDPRESS_APP_USER: '',
-  WORDPRESS_APP_PASSWORD: ''
+  WORDPRESS_APP_PASSWORD: '',
+  CLOUDINARY_URL: '',
+  CLOUDINARY_CLOUD_NAME: '',
+  CLOUDINARY_API_KEY: '',
+  CLOUDINARY_API_SECRET: ''
 };
 for (const [key, value] of Object.entries(SAFE_ENV)) process.env[key] = value;
 

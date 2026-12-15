@@ -128,7 +128,10 @@ test('the add list: WordPress fields nothing fills yet, and the ones that need a
   for (const k of ['program_validity', 'semester_plan_value', 'highlights_content', 'about_content', 'best_price_specialization', 'specialization_hero_description', 'partner_banks_specialization']) {
     assert.ok(!addable.includes(k), `${k} is already filled`);
   }
-  assert.ok(spec.unsupported.some(u => u.key === 'certificate_image_specialization'));
+  assert.ok(spec.unsupported.some(u => u.key === 'video_specialization_thumbnail'));
+  // The certificate image is filled by the app's own Certificate Image field (an uploaded image).
+  for (const k of ['certificate_image_specialization']) assert.ok(!addable.includes(k) && !spec.unsupported.some(u => u.key === k), k);
+  assert.ok(!r.body.available.course.unsupported.some(u => u.key === 'certificate_image'));
   assert.ok(r.body.available.course.unsupported.some(u => u.key === 'course_intake' && u.reason === 'a date'));
   assert.deepEqual(r.body.available.course.addable, [], 'every text field on course pages is filled by the app now');
 });
@@ -138,7 +141,8 @@ test('only an admin adds fields, and only for a WordPress field the app can fill
   assert.equal((await add(senior, 'specialization', { fieldKey: 'about_info', sectionId: 'fee' })).status, 403);
   const cases = [
     [{ fieldKey: 'no_such_field', sectionId: 'fee' }, /WordPress has no field called no_such_field/],
-    [{ fieldKey: 'certificate_image_specialization', sectionId: 'fee' }, /image, file or page link/],
+    [{ fieldKey: 'video_specialization_thumbnail', sectionId: 'fee' }, /image, file or page link/],
+    [{ fieldKey: 'certificate_image_specialization', sectionId: 'fee' }, /already filled by a field in the app/],
     [{ fieldKey: 'program_validity', sectionId: 'fee' }, /already filled by a field in the app/],
     [{ fieldKey: 'about_info', sectionId: 'nowhere' }, /Choose a section/],
     [{ fieldKey: 'about_info', sectionId: 'fee', afterFieldKey: 'about_content' }, /isn't in that section/],

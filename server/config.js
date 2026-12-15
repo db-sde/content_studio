@@ -96,7 +96,25 @@ export const config = {
     imagePipelineTimeoutMs: numberFromEnv('IMAGE_PIPELINE_TIMEOUT_MS', 60000),
     wordpressTimeoutMs: numberFromEnv('WORDPRESS_TIMEOUT_MS', 30000),
     // The chatbot runs on Render too and may need a minute to wake; a send that times out is retried.
-    chatbotTimeoutMs: numberFromEnv('CHATBOT_TIMEOUT_MS', 60000)
+    chatbotTimeoutMs: numberFromEnv('CHATBOT_TIMEOUT_MS', 60000),
+    // Hero / Certificate images: the largest file a writer may upload (and the largest one publishing
+    // will fetch back from Cloudinary), and how long a Cloudinary upload or download may take.
+    imageUploadMaxBytes: numberFromEnv('IMAGE_UPLOAD_MAX_BYTES', 10 * 1024 * 1024),
+    cloudinaryTimeoutMs: numberFromEnv('CLOUDINARY_TIMEOUT_MS', 60000)
+  },
+
+  // Cloudinary, where uploaded Hero / Certificate images are kept (server/integrations/cloudinaryClient.js)
+  // - the same account the image_pipeline service uses. CLOUDINARY_URL
+  // (cloudinary://<key>:<secret>@<cloud>, from the Cloudinary console) or the three separate values.
+  cloudinary: {
+    url: (process.env.CLOUDINARY_URL || '').trim(),
+    cloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+    apiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),
+    apiSecret: (process.env.CLOUDINARY_API_SECRET || '').trim(),
+    folder: 'degreebaba',
+    // Publishing downloads an image field's file only from here, so a hand-typed address in a field
+    // can't make the server fetch from anywhere else (tests add their stand-in server).
+    imageOrigins: ['https://res.cloudinary.com']
   },
 
   // The separate Python/FastAPI image-generation service (image_pipeline/) — see

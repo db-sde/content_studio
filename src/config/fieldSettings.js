@@ -189,7 +189,8 @@ export function aiFactsOf(schema, formData) {
   const facts = {};
   for (const section of schema?.sections || []) {
     for (const field of section.fields) {
-      if (!field.aiAssist && !AI_FACTS_EXCLUDED_KEYS.has(field.key)) facts[field.key] = formData?.[field.key];
+      // An image is an address, not a fact the AI can write from.
+      if (!field.aiAssist && field.type !== 'IMAGE' && !AI_FACTS_EXCLUDED_KEYS.has(field.key)) facts[field.key] = formData?.[field.key];
     }
   }
   return facts;

@@ -337,25 +337,43 @@ export function cleanValue(key, value) {
   return value;
 }
 
-// Known differences (step 1). Returns { fields, linkedNames, skipped }: linkedNames are the
-// Linked University/Course names still to be turned into post IDs; skipped lists what isn't sent.
+// Image fields (IMAGE in src/config/schemas.js): their value is a Cloudinary address, and WordPress
+// needs its own media item instead. hero_image is no ACF field on any page type: it becomes the post's
+// Featured Image (featured_media). certificate_image is an ACF Image field, which takes only an
+// attachment ID - named differently per page type; university pages have none, so it's never sent.
+export const IMAGE_TARGETS = {
+  university: { hero_image: { featured: true } },
+  course: { hero_image: { featured: true }, certificate_image: { acfKey: 'certificate_image' } },
+  specialization: { hero_image: { featured: true }, certificate_image: { acfKey: 'certificate_image_specialization' } }
+};
+const IMAGE_FIELD_KEYS = new Set(['hero_image', 'certificate_image']);
+// The words a publish result uses for each ("Couldn't attach the hero image: ...").
+export const IMAGE_LABELS = { hero_image: 'hero image', certificate_image: 'certificate image' };
+
+// Known differences (step 1). Returns { fields, linkedNames, images, skipped }: linkedNames are the
+// Linked University/Course names still to be turned into post IDs; images the image fields with a
+// value ({ key, url, featured | acfKey }), to upload to WordPress's media library; skipped lists
+// what isn't sent.
 export function mapToWordPress(acf, pageType) {
   const maps = FIELD_MAPS[pageType] || {};
   const linked = LINKED_FIELDS[pageType] || {};
   const fields = {};
   const linkedNames = {};
+  const images = [];
   const skipped = [];
 
   for (const [key, value] of Object.entries(acf || {})) {
     if (INTERNAL_ONLY_FIELDS.has(key)) continue;
-    if (linked[key]) {
-      if (String(value || '').trim()) linkedNames[key] = String(value).trim();
+    if (IMAGE_FIELD_KEYS.has(key)) {
+      // Empty: nothing is sent at all, so whatever WordPress has stays. A page type with no place for
+      // it (a university's certificate image) never sends it.
+      const target = IMAGE_TARGETS[pageType]?.[key];
+      const url = typeof value === 'string' ? value.trim() : '';
+      if (target && url) images.push({ key, url, ...target });
       continue;
     }
-    if (key === 'hero_image') {
-      // The site has no hero image field; it would be the page's Featured Image, which needs the
-      // file uploaded to WordPress's media library first - not done yet.
-      if (value) skipped.push('hero_image (generated image - attach it in WordPress as the Featured Image)');
+    if (linked[key]) {
+      if (String(value || '').trim()) linkedNames[key] = String(value).trim();
       continue;
     }
     if (key === 'fee_plans') {
@@ -399,7 +417,7 @@ export function mapToWordPress(acf, pageType) {
     // A duration with no number in it ("Self-paced") gives no At a Glance figure: leave it out.
     if ((key === 'program_duration' || key === 'duration_specialization') && !fields[key]) delete fields[key];
   }
-  return { fields, linkedNames, skipped };
+  return { fields, linkedNames, images, skipped };
 }
 
 // The page's title on WordPress. Course and specialization names are often just the program ("Online
@@ -420,15 +438,19 @@ export function pageTitle(pageType, formData) {
 
 // Where a Content Studio field lands on WordPress - for the tags under every field in the editor
 // and the Field Settings page. kind: 'sent' (wpKeys = the WordPress field names it fills),
-// 'internal' (notes for the AI, never sent), 'linked' (sent as the linked page's ID) or
-// 'featured_image' (not sent - attach it in WordPress). `liveFieldNames`: the site's own ACF field
-// names when known; each wpKey is then marked present or missing (aliases count, see FIELD_ALIASES).
+// 'internal' (notes for the AI, never sent), 'linked' (sent as the linked page's ID),
+// 'featured_image' (becomes the post's Featured Image) or 'image' (an ACF Image field, sent as the
+// uploaded media item's ID). `liveFieldNames`: the site's own ACF field names when known; each wpKey
+// is then marked present or missing (aliases count, see FIELD_ALIASES).
 export function wordpressTargetOf(pageType, field, liveFieldNames = null) {
   const key = field.key;
   if (INTERNAL_ONLY_FIELDS.has(key)) return { kind: 'internal', wpKeys: [] };
-  if (key === 'hero_image') return { kind: 'featured_image', wpKeys: [] };
+  const image = IMAGE_FIELD_KEYS.has(key) ? IMAGE_TARGETS[pageType]?.[key] : null;
+  if (image?.featured) return { kind: 'featured_image', wpKeys: [] };
+  if (IMAGE_FIELD_KEYS.has(key) && !image) return { kind: 'internal', wpKeys: [] };
   let wpKeys;
-  if (LINKED_FIELDS[pageType]?.[key]) wpKeys = [key];
+  if (image) wpKeys = [image.acfKey];
+  else if (LINKED_FIELDS[pageType]?.[key]) wpKeys = [key];
   else if (key === 'fee_plans') wpKeys = ['fee_plans', ...Object.values(FEE_TIER_FIELDS[pageType] || {})];
   else if (key === 'placement_stats') wpKeys = PLACEMENT_PAGES.has(pageType) ? ['placement_content'] : [];
   else if (pageType === 'specialization' && key === 'syllabus_section_paragraph') wpKeys = ['syllabus_section_paragraph', 'syllabus_content'];
@@ -440,7 +462,7 @@ export function wordpressTargetOf(pageType, field, liveFieldNames = null) {
   else wpKeys = [key];
   for (const [wpKey] of DERIVED[pageType]?.[key] || []) wpKeys.push(wpKey);
 
-  const target = { kind: LINKED_FIELDS[pageType]?.[key] ? 'linked' : 'sent', wpKeys };
+  const target = { kind: image ? 'image' : LINKED_FIELDS[pageType]?.[key] ? 'linked' : 'sent', wpKeys };
   if (liveFieldNames) {
     const live = new Set(liveFieldNames);
     const resolved = wpKeys.map(k => (live.has(k) ? k : (FIELD_ALIASES[k] || []).find(a => live.has(a)) || null));

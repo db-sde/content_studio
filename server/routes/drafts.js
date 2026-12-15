@@ -27,6 +27,9 @@ import { isSummaryPageType, SUMMARY_AI_FIELDS, readingTimeOf } from '../../src/c
 import { generateSummaryFields, generateSummary, generateSeo } from '../ai/blogSummary.js';
 import { acceptSummaryDocument, documentText, safeFilename, UPLOAD_SOURCE } from '../integrations/summaryDocument.js';
 import { queueChatbotSync } from '../integrations/chatbotSync.js';
+import { registerDraftImageRoutes } from './draftImages.js';
+import { getRememberedAttachments, rememberAttachment } from '../repositories/draftImagesRepo.js';
+import { config } from '../config.js';
 
 export const draftsRouter = Router();
 
@@ -92,6 +95,9 @@ async function loadDraftOr404(id) {
 function isDraftOwnerOrNotIntern(user, draft) {
   return user.role !== 'intern' || getDraftOwnerId(draft) === user.id;
 }
+
+// Hero / Certificate image uploads (GET /:id/images, POST /:id/images/:fieldKey) - see draftImages.js.
+registerDraftImageRoutes(draftsRouter, { loadDraftOr404, isDraftOwnerOrNotIntern });
 
 function assertCanActAsOwner(user, draft) {
   if (!isDraftOwnerOrNotIntern(user, draft)) {
@@ -854,10 +860,16 @@ draftsRouter.post('/:id/publish-to-wordpress', asyncRoute(async (req, res) => {
   // Built-in fields plus the ones an Admin added (an added field only when it has something in it).
   const acfFields = transformToACF(draft.form_data, draft.page_type, (await getPublishSchemas())[draft.page_type]);
 
-  // Generated marketing images aren't sent: the site has no image field for them (they'd be the
-  // page's Featured Image, which needs uploading to WordPress's media library first - not built
-  // yet). Asking the image service for them here also made the whole publish fail, or wait a
-  // minute, whenever that service was asleep or down.
+  // Generated marketing images (the image service) aren't sent: asking that service here made the
+  // whole publish fail, or wait a minute, whenever it was asleep. The Hero / Certificate images
+  // writers upload are (their media items reused from earlier publishes to this same site).
+  const site = config.wordpress.siteUrl;
+  const rememberedAttachments = site ? await getRememberedAttachments(draft.id, site) : {};
+  const rememberNewAttachments = async (results = []) => {
+    for (const r of results) {
+      if (r.status === 'uploaded') await rememberAttachment({ draftId: draft.id, url: r.url, fieldKey: r.field, site, attachmentId: r.attachmentId });
+    }
+  };
 
   let published;
   try {
@@ -865,14 +877,18 @@ draftsRouter.post('/:id/publish-to-wordpress', asyncRoute(async (req, res) => {
       pageType: draft.page_type,
       title,
       acfFields,
-      existingPostId: draft.wordpress_post_id || undefined
+      existingPostId: draft.wordpress_post_id || undefined,
+      rememberedAttachments
     });
   } catch (e) {
     // A new page was created in WordPress but couldn't be filled in: remember it (no URL - it isn't
     // live) so the next attempt updates that page instead of creating a second one.
     if (e.wordpressPostId) await setWordpressPublishInfo(draft.id, { postId: e.wordpressPostId, url: null });
+    // Images already in the media library are reused next time rather than uploaded again.
+    await rememberNewAttachments(e.imageResults);
     throw e;
   }
+  await rememberNewAttachments(published.images);
 
   const updated = await setWordpressPublishInfo(draft.id, { postId: published.id, url: published.link });
   // The page goes to the chatbot's catalog in the background (queued here, never awaited over the
@@ -880,7 +896,8 @@ draftsRouter.post('/:id/publish-to-wordpress', asyncRoute(async (req, res) => {
   const chatbot = await queueChatbotSync({ draftId: draft.id, pageType: draft.page_type, published });
   // `skipped`: fields that had no place on the WordPress site, shown to the Admin after publishing.
   // `recreated`: the page published last time had been deleted or trashed in WordPress, so this one is new.
-  res.json({ draft: updated, skipped: published.skipped, recreated: published.recreated, chatbot });
+  // `images`: each image field's outcome (uploaded / reused / failed / skipped); `imageWarnings` the failures.
+  res.json({ draft: updated, skipped: published.skipped, recreated: published.recreated, chatbot, images: published.images, imageWarnings: published.imageWarnings });
 }));
 
 // --- Image pipeline (image_pipeline/, a separate Python service — see
@@ -912,7 +929,9 @@ draftsRouter.post('/:id/generate-images', imageGenerationLimiter, asyncRoute(asy
     const err = new Error('Images can only be generated once this draft has been sent to Admin review'); err.status = 409; throw err;
   }
 
-  const pageJson = transformToACF(draft.form_data, draft.page_type);
+  // The page's facts, without its uploaded Hero / Certificate image addresses (not facts to draw from).
+  const pageJson = Object.fromEntries(Object.entries(transformToACF(draft.form_data, draft.page_type))
+    .filter(([key]) => key !== 'hero_image' && key !== 'certificate_image'));
   const result = await generateImages({ pageJson, pageType: draft.page_type, externalRef: draft.id });
   res.status(202).json(result);
 }));

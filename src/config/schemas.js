@@ -75,6 +75,7 @@ export const schemas = {
           { key: 'university_name', type: 'TEXT_INPUT', label: 'University Name', placeholder: 'e.g. NMIMS', required: true },
           { key: 'university_full_name', type: 'TEXT_INPUT', label: 'University Full Name', placeholder: 'e.g. Narsee Monjee Institute...' },
           { key: 'hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the university', required: true, rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook that names the university and its flagship credential or mode of study. This is the first text a prospective student reads.' } },
+          { key: 'hero_image', type: 'IMAGE', label: 'Hero Image', hint: 'Becomes the page\'s Featured Image on WordPress.' },
           { key: 'established_year', type: 'TEXT_INPUT', label: 'Established Year', placeholder: 'e.g. 1981' },
           { key: 'naac_grade', type: 'TEXT_INPUT', label: 'NAAC Grade', placeholder: 'e.g. NAAC A++' },
           { key: 'nirf_rank', type: 'TEXT_INPUT', label: 'NIRF Rank', placeholder: 'e.g. #45 (leave empty if not stated)' },
@@ -247,6 +248,7 @@ export const schemas = {
           { key: 'university_name', type: 'TEXT_INPUT', label: 'University Name', placeholder: 'e.g. NMIMS', required: true },
           { key: 'linked_university', type: 'SEARCHABLE_SELECT', directoryPageType: 'university', label: 'Linked University', placeholder: 'Search approved universities…' },
           { key: 'hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the course', required: true, rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook naming the program and university, highlighting its most distinctive credential.' } },
+          { key: 'hero_image', type: 'IMAGE', label: 'Hero Image', hint: 'Becomes the page\'s Featured Image on WordPress.' },
           { key: 'duration', type: 'TEXT_INPUT', label: 'Duration', placeholder: 'e.g. 2 Years' },
           { key: 'mode', type: 'TEXT_INPUT', label: 'Mode', placeholder: 'e.g. Online' },
           { key: 'naac_grade', type: 'TEXT_INPUT', label: 'NAAC Grade', placeholder: 'e.g. NAAC A++' },
@@ -387,7 +389,8 @@ export const schemas = {
         icon: 'FileText',
         fields: [
           { key: 'certificate_validity', type: 'TEXT_INPUT', label: 'Certificate Validity', placeholder: 'e.g. Lifetime (leave empty if not stated)' },
-          { key: 'certificate_description', type: 'TEXTAREA', label: 'Certificate Description', placeholder: 'Post-completion, enrolled students...', rows: 3, aiAssist: { instructions: 'Describe the certificate/credential awarded on completion, grounded only in the facts provided.' } }
+          { key: 'certificate_description', type: 'TEXTAREA', label: 'Certificate Description', placeholder: 'Post-completion, enrolled students...', rows: 3, aiAssist: { instructions: 'Describe the certificate/credential awarded on completion, grounded only in the facts provided.' } },
+          { key: 'certificate_image', type: 'IMAGE', label: 'Certificate Image', hint: 'A sample of the certificate students receive.' }
         ]
       },
       {
@@ -433,6 +436,7 @@ export const schemas = {
           { key: 'linked_university', type: 'SEARCHABLE_SELECT', directoryPageType: 'university', label: 'Linked University', placeholder: 'Search approved universities…' },
           { key: 'linked_course', type: 'SEARCHABLE_SELECT', directoryPageType: 'course', scopedByFieldKey: 'linked_university', label: 'Linked Course', placeholder: 'Search approved courses…' },
           { key: 'specialization_hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the specialization', rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook naming the specialization and the university, and what this specialization prepares a student for. This is the first text a prospective student reads.' } },
+          { key: 'hero_image', type: 'IMAGE', label: 'Hero Image', hint: 'Becomes the page\'s Featured Image on WordPress.' },
           { key: 'duration', type: 'TEXT_INPUT', label: 'Duration', placeholder: 'e.g. 2 Years' },
           { key: 'mode', type: 'TEXT_INPUT', label: 'Mode', placeholder: 'e.g. Online' },
           { key: 'naac_grade', type: 'TEXT_INPUT', label: 'NAAC Grade', placeholder: 'e.g. NAAC A++' },
@@ -561,7 +565,8 @@ export const schemas = {
         icon: 'Award',
         fields: [
           { key: 'certificate_heading', type: 'TEXT_INPUT', label: 'Certificate Section Heading', placeholder: 'e.g. Certificate' },
-          { key: 'certificate_description', type: 'TEXTAREA', label: 'Certificate Description', placeholder: 'Post-completion, enrolled students...', rows: 3, aiAssist: { instructions: 'Describe the certificate/credential awarded on completion, grounded only in the facts provided.' } }
+          { key: 'certificate_description', type: 'TEXTAREA', label: 'Certificate Description', placeholder: 'Post-completion, enrolled students...', rows: 3, aiAssist: { instructions: 'Describe the certificate/credential awarded on completion, grounded only in the facts provided.' } },
+          { key: 'certificate_image', type: 'IMAGE', label: 'Certificate Image', hint: 'A sample of the certificate students receive.' }
         ]
       },
       {
@@ -683,7 +688,8 @@ const OPTIONAL_FIELD_KEYS = new Set([
 Object.values(schemas).forEach(schema => {
   schema.sections.forEach(section => {
     section.fields.forEach(field => {
-      field.required = field.type !== 'REPEATER' && !OPTIONAL_FIELD_KEYS.has(field.key);
+      // Images are optional: a page publishes without them (nothing uploaded -> nothing sent).
+      field.required = field.type !== 'REPEATER' && field.type !== 'IMAGE' && !OPTIONAL_FIELD_KEYS.has(field.key);
     });
   });
 });

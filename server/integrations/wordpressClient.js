@@ -1,7 +1,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import { config, assertWordpressConfigured } from '../config.js';
-import { mapToWordPress, conformToSchema, pickLinkedPost, pageTitle, LINKED_FIELDS } from './wordpressAcf.js';
+import { mapToWordPress, conformToSchema, pickLinkedPost, pageTitle, LINKED_FIELDS, IMAGE_LABELS } from './wordpressAcf.js';
+import { sniffImage, extensionForMime, slugify, formatBytes } from '../utils/imageFiles.js';
 import { isSummaryPageType } from '../../src/config/summaryPages.js';
 
 // The only file that talks to WordPress directly. Authenticates with an Application Password
@@ -116,15 +117,18 @@ export function __setChallengeRetryDelayForTests(ms) {
 const isCloudflareChallenge = (res) => Boolean(res.headers['cf-mitigated'])
   || ([403, 429, 503].includes(res.status) && res.headers.server === 'cloudflare' && !/^\s*[{[]/.test(res.text));
 
-async function wpRequest(method, path, { json, slug } = {}) {
+// `json`: a JSON body. `body` + `headers`: a raw body (a file for the media library) with its own
+// Content-Type / Content-Disposition.
+async function wpRequest(method, path, { json, body: rawBody, headers: extraHeaders = {}, slug } = {}) {
   const url = `${config.wordpress.siteUrl}/wp-json/wp/v2/${path}`;
-  const payload = json === undefined ? undefined : JSON.stringify(json);
+  const payload = rawBody !== undefined ? rawBody : json === undefined ? undefined : JSON.stringify(json);
   const send = async () => {
     try {
       return await sendRequest(url, {
         method,
         headers: {
-          ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(json === undefined || rawBody !== undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...extraHeaders,
           Accept: '*/*',
           Authorization: authHeader(),
           // Named, so the site's firewall/Cloudflare rules can recognise and allow it.
@@ -280,6 +284,107 @@ async function pageTerms(pageType, acfFields, available) {
   return { terms, notes };
 }
 
+// ── Images ───────────────────────────────────────────────────────────────────────────────────────
+// WordPress needs its own media item for an image (a Featured Image, an ACF Image field): the file is
+// fetched back from Cloudinary and uploaded to the media library at publish time, as the micro app did.
+
+// Fetches an image field's file from Cloudinary - only from there (config.cloudinary.imageOrigins), so
+// an address typed into a field can't make this server fetch anything else. -> { buffer, mime, ext }.
+async function downloadImage(url) {
+  let target;
+  try { target = new URL(url); } catch { throw new Error('its address isn\'t a valid URL'); }
+  if (!config.cloudinary.imageOrigins.includes(target.origin)) {
+    throw new Error(`it isn't a Cloudinary image (${target.origin}) - upload it in Content Studio instead`);
+  }
+  let res;
+  try {
+    res = await fetch(target.href, { redirect: 'error', signal: AbortSignal.timeout(config.limits.cloudinaryTimeoutMs) });
+  } catch (e) {
+    throw new Error(e.name === 'TimeoutError' ? 'Cloudinary didn\'t send it in time' : `couldn't download it from Cloudinary (${e.message})`, { cause: e });
+  }
+  if (!res.ok) throw new Error(`couldn't download it from Cloudinary (HTTP ${res.status})`);
+  const max = config.limits.imageUploadMaxBytes;
+  if (Number(res.headers.get('content-length')) > max) throw new Error(`it's larger than ${formatBytes(max)}`);
+  const buffer = Buffer.from(await res.arrayBuffer());
+  if (!buffer.length) throw new Error('Cloudinary sent an empty file');
+  if (buffer.length > max) throw new Error(`it's larger than ${formatBytes(max)}`);
+  // What the bytes are wins over what the header says.
+  const sniffed = sniffImage(buffer);
+  const mime = sniffed?.mime || String(res.headers.get('content-type') || '').split(';')[0].trim();
+  const ext = sniffed?.ext || extensionForMime(mime);
+  if (!ext) throw new Error(`Cloudinary sent something that isn't an image (${mime || 'no type'})`);
+  return { buffer, mime, ext };
+}
+
+// One image field -> a WordPress media item's ID. `rememberedId`: the item this same image became on an
+// earlier publish; reused while it still exists, so re-publishing doesn't add another copy. The file is
+// named after the page ("<page-title>-hero.jpg") and its alt text is the page title.
+// -> { id, reused }.
+async function attachImage({ key, url }, { title, rememberedId }) {
+  if (rememberedId) {
+    try {
+      const media = await wpRequest('GET', `media/${rememberedId}?context=edit&_fields=id`, { slug: 'media' });
+      if (media?.id) return { id: Number(media.id), reused: true };
+    } catch (e) {
+      // Deleted from the media library since: upload it again. Anything else is a real failure.
+      if (!(e.code === 'rest_post_invalid_id' || e.wpStatus === 404 || e.wpStatus === 410)) throw e;
+    }
+  }
+  const file = await downloadImage(url);
+  const filename = `${slugify(title)}-${key === 'hero_image' ? 'hero' : 'certificate'}${file.ext}`;
+  const media = await wpRequest('POST', 'media', {
+    slug: 'media',
+    body: file.buffer,
+    headers: { 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Type': file.mime }
+  });
+  if (!media?.id) throw new Error('WordPress didn\'t say which media item it made');
+  try {
+    await wpRequest('POST', `media/${media.id}`, { slug: 'media', json: { alt_text: title } });
+  } catch (e) {
+    // The image is in the library either way; only its alt text is missing.
+    console.warn(`[wordpress] uploaded media ${media.id} but couldn't set its alt text: ${e.message}`);
+  }
+  return { id: Number(media.id), reused: false };
+}
+
+// The page's images, each uploaded (or reused) and placed: the hero image as the post's Featured Image,
+// a certificate image in its ACF Image field. A failure never stops the publish - it's reported and the
+// field is left out of the request, so whatever WordPress already has stays.
+// -> { featuredMedia, acf, results: [{ field, url, status: 'uploaded'|'reused'|'failed'|'skipped', attachmentId?, target, error? }], warnings }
+async function attachImages(images, { title, rememberedAttachments = {}, acfSchema, topLevel }) {
+  let featuredMedia = null;
+  const acf = {};
+  const results = [];
+  const warnings = [];
+  for (const image of images) {
+    const label = IMAGE_LABELS[image.key] || image.key;
+    const target = image.featured ? 'featured_media' : image.acfKey;
+    // The site was asked for its fields and doesn't have this one: nowhere to put it.
+    const missing = image.featured
+      ? topLevel.length && !topLevel.includes('featured_media')
+      : acfSchema?.properties && !acfSchema.properties[image.acfKey];
+    if (missing) {
+      const error = image.featured ? 'this page type has no Featured Image on WordPress' : `WordPress has no "${image.acfKey}" field`;
+      results.push({ field: image.key, url: image.url, status: 'skipped', target, error });
+      warnings.push(`Couldn't attach the ${label}: ${error}`);
+      continue;
+    }
+    try {
+      const { id, reused } = await attachImage(image, { title, rememberedId: rememberedAttachments[image.url] });
+      if (image.featured) featuredMedia = id;
+      else acf[image.acfKey] = id;
+      results.push({ field: image.key, url: image.url, status: reused ? 'reused' : 'uploaded', attachmentId: id, target });
+    } catch (e) {
+      // WordPress's own explanations end with "Nothing was published." - true of the image, not the page.
+      const error = String(e.message || e).replace(/\s*Nothing was (published|made live)\.?\s*$/, '');
+      console.error(`[wordpress] PUBLISH_IMAGE_ATTACH_FAILED field=${image.key} source=${image.url}: ${error}`);
+      results.push({ field: image.key, url: image.url, status: 'failed', target, error });
+      warnings.push(`Couldn't attach the ${label}: ${error}`);
+    }
+  }
+  return { featuredMedia, acf, results, warnings };
+}
+
 // Publishes one approved draft. `acfFields` is the draft's export (transformToACF, plus generated
 // image URLs); it is mapped onto the site's own fields here (see wordpressAcf.js). Returns
 // { id, link, status, skipped, recreated } - `skipped` lists what had nowhere to go on WordPress;
@@ -290,7 +395,12 @@ async function pageTerms(pageType, acfFields, available) {
 // Parser). The page is created as a draft and only made live by the request that fills it, so a
 // failure in between never leaves a blank live page; that draft's ID is attached to the error
 // (err.wordpressPostId) so the next attempt updates it instead of creating a duplicate.
-export async function publishDraftToWordPress({ pageType, title, acfFields, existingPostId }) {
+//
+// Images (hero_image, certificate_image) are uploaded to the media library first (see attachImages).
+// `rememberedAttachments`: { imageUrl: attachmentId } from earlier publishes of this draft to this site.
+// The result's `images` lists what happened to each (also on a failed publish, as err.imageResults -
+// the media items exist either way), `imageWarnings` the failures in words.
+export async function publishDraftToWordPress({ pageType, title, acfFields, existingPostId, rememberedAttachments = {} }) {
   assertWordpressConfigured();
   const slug = postTypeSlug(pageType);
   // Blog posts and category pages (see src/config/summaryPages.js) publish as the micro app did:
@@ -313,61 +423,70 @@ export async function publishDraftToWordPress({ pageType, title, acfFields, exis
   skipped.push(...conformed.skipped);
   const linked = await findLinkedPostIds(pageType, mapped.linkedNames, acfFields.university_name);
   skipped.push(...linked.notes);
-  const acf = { ...conformed.fields, ...linked.ids };
+  const pictures = await attachImages(mapped.images, { title, rememberedAttachments, acfSchema: schema, topLevel });
+  const acf = { ...conformed.fields, ...linked.ids, ...pictures.acf };
   const tags = await pageTerms(pageType, acfFields, topLevel);
   skipped.push(...tags.notes);
   const content = summaryPage ? { content: mapped.fields.complete_page_summary || '' } : {};
+  // Only when an image was attached: never null, which would take the Featured Image off the page.
+  const featured = pictures.featuredMedia ? { featured_media: pictures.featuredMedia } : {};
 
-  const fill = (postId) => wpRequest('PUT', `${slug}/${postId}`, { slug, json: { title, status: 'publish', acf, ...tags.terms, ...content } });
+  const fill = (postId) => wpRequest('PUT', `${slug}/${postId}`, { slug, json: { title, status: 'publish', acf, ...featured, ...tags.terms, ...content } });
+  try {
 
-  // Re-publishing: update the page published last time, unless it has since been deleted in
-  // WordPress or moved to its Trash. A trashed page is left there rather than updated: WordPress
-  // renames a trashed page's address to ".../<name>__trashed/", and updating it would bring it back
-  // under that address. A fresh page gets the normal one.
-  let post;
-  let recreated = false;
-  if (existingPostId) {
-    const existing = await getPostStatus(slug, existingPostId);
-    if (existing && existing !== 'trash') {
+    // Re-publishing: update the page published last time, unless it has since been deleted in
+    // WordPress or moved to its Trash. A trashed page is left there rather than updated: WordPress
+    // renames a trashed page's address to ".../<name>__trashed/", and updating it would bring it back
+    // under that address. A fresh page gets the normal one.
+    let post;
+    let recreated = false;
+    if (existingPostId) {
+      const existing = await getPostStatus(slug, existingPostId);
+      if (existing && existing !== 'trash') {
+        try {
+          post = await fill(existingPostId);
+        } catch (e) {
+          // Deleted between the check and the update: start a new one below.
+          if (e.code !== 'rest_post_invalid_id') throw e;
+        }
+      }
+      recreated = !post;
+    }
+    if (!post && summaryPage) {
+      // Created as a draft with its title and body, then given its fields and real status (this site
+      // drops "acf" sent with a create). If WordPress refuses the fields, the empty post is deleted
+      // outright, so no blank page is left behind and its address isn't taken for the next try.
+      const created = await wpRequest('POST', slug, { slug, json: { title, status: 'draft', ...content } });
       try {
-        post = await fill(existingPostId);
+        post = await wpRequest('PUT', `${slug}/${created.id}`, { slug, json: { acf, status: 'publish' } });
       } catch (e) {
-        // Deleted between the check and the update: start a new one below.
-        if (e.code !== 'rest_post_invalid_id') throw e;
+        try {
+          await wpRequest('DELETE', `${slug}/${created.id}?force=true`, { slug });
+        } catch (cleanupError) {
+          console.error(`[wordpress] couldn't delete the empty ${slug} ${created.id} after a failed publish: ${cleanupError.message}`);
+        }
+        throw e;
       }
     }
-    recreated = !post;
-  }
-  if (!post && summaryPage) {
-    // Created as a draft with its title and body, then given its fields and real status (this site
-    // drops "acf" sent with a create). If WordPress refuses the fields, the empty post is deleted
-    // outright, so no blank page is left behind and its address isn't taken for the next try.
-    const created = await wpRequest('POST', slug, { slug, json: { title, status: 'draft', ...content } });
-    try {
-      post = await wpRequest('PUT', `${slug}/${created.id}`, { slug, json: { acf, status: 'publish' } });
-    } catch (e) {
+    if (!post) {
+      const created = await wpRequest('POST', slug, { slug, json: { title, status: 'draft', ...featured } });
       try {
-        await wpRequest('DELETE', `${slug}/${created.id}?force=true`, { slug });
-      } catch (cleanupError) {
-        console.error(`[wordpress] couldn't delete the empty ${slug} ${created.id} after a failed publish: ${cleanupError.message}`);
+        post = await fill(created.id);
+      } catch (e) {
+        e.wordpressPostId = created.id;
+        e.message = `${e.message} (A draft page was created in WordPress, ID ${created.id}, but not made live; publishing again updates it.)`;
+        throw e;
       }
-      throw e;
     }
-  }
-  if (!post) {
-    const created = await wpRequest('POST', slug, { slug, json: { title, status: 'draft' } });
-    try {
-      post = await fill(created.id);
-    } catch (e) {
-      e.wordpressPostId = created.id;
-      e.message = `${e.message} (A draft page was created in WordPress, ID ${created.id}, but not made live; publishing again updates it.)`;
-      throw e;
-    }
-  }
 
-  if (skipped.length) console.warn(`[wordpress] published ${slug} ${post.id}; not sent: ${skipped.join('; ')}`);
-  // acf and linkedIds: what WordPress now holds, for the chatbot's copy (see chatbotSync.js).
-  return { id: post.id, link: post.link, status: post.status, skipped, recreated, acf, linkedIds: linked.ids };
+    if (skipped.length) console.warn(`[wordpress] published ${slug} ${post.id}; not sent: ${skipped.join('; ')}`);
+    // acf and linkedIds: what WordPress now holds, for the chatbot's copy (see chatbotSync.js).
+    return { id: post.id, link: post.link, status: post.status, skipped, recreated, acf, linkedIds: linked.ids, images: pictures.results, imageWarnings: pictures.warnings };
+  } catch (e) {
+    // The media items were made (or found) all the same: the caller remembers them for next time.
+    e.imageResults = pictures.results;
+    throw e;
+  }
 }
 
 // A Linked University / Linked Course value as WordPress returns it (an ID, a post object, or a list

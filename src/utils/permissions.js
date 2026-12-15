@@ -15,7 +15,10 @@
 //   its text came from the Word document, not the AI, and correcting it is the Intern's job there.
 // - Intern who isn't this draft's owner (isDraftOwner false): always false - they can read it, not edit it.
 // - Anything else (draft in senior_review/admin_review/approved, etc.): false for the Intern.
+// - An image (IMAGE) on an approved draft: false for everyone - it's what gets published; reopen the
+//   draft to change it.
 export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }) {
+  if (field.type === 'IMAGE' && draftStatus === 'approved') return false;
   if (role === 'senior' || role === 'admin') return true;
 
   // An Intern may only edit a draft that is theirs - another Intern's work is read-only for them.
@@ -33,6 +36,7 @@ export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDr
 // branches so the two can never disagree about whether/why a field is locked. Returns null when
 // editable.
 export function getLockReason(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }) {
+  if (field.type === 'IMAGE' && draftStatus === 'approved') return 'Approved - reopen to change';
   if (role === 'senior' || role === 'admin') return null;
   if (!isDraftOwner) return 'Assigned to another intern';
   if (draftStatus === 'admin_review') return 'With Admin for review';

@@ -156,7 +156,8 @@ test("a fully filled specialization passes the site's own field rules: created a
     { id: 21, title: { rendered: 'Online MCA' }, acf: { linked_university: [99] } },
     { id: 22, title: { rendered: 'Online MCA' }, acf: { linked_university: [11] } }
   ];
-  const acfFields = { ...transformToACF(await fullSpecialization(), 'specialization'), hero_image: 'https://res.cloudinary.com/x/hero.webp' };
+  // Images are covered in wordpressImages.test.js (they need a stand-in Cloudinary and media library).
+  const acfFields = { ...transformToACF(await fullSpecialization(), 'specialization'), hero_image: '', certificate_image: '' };
 
   const result = await publishDraftToWordPress({ pageType: 'specialization', title: 'Online MCA in Data Science', acfFields });
 
@@ -188,7 +189,8 @@ test("a fully filled specialization passes the site's own field rules: created a
 
   // What has nowhere to go is reported, not sent.
   const skipped = result.skipped.join(' | ');
-  assert.match(skipped, /hero_image/);
+  assert.deepEqual(result.images, [], 'no image uploaded, nothing attached');
+  assert.equal(fill.body.featured_media, undefined, 'never a null Featured Image');
   // Placement stats and the admission steps list are facts for the AI; specialization pages no
   // longer have a certificate heading. None of them is "missing" on WordPress.
   assert.doesNotMatch(skipped, /placement_stats|admission_steps_list|certificate_heading/);
@@ -235,7 +237,7 @@ test('the new optional fields are left out while empty - a re-publish never blan
 });
 
 test('an unknown Linked University is left out with a note - never sent blank over a link set in WordPress', async () => {
-  const acfFields = transformToACF(await fullSpecialization(), 'specialization');
+  const acfFields = { ...transformToACF(await fullSpecialization(), 'specialization'), hero_image: '', certificate_image: '' };
   const result = await publishDraftToWordPress({ pageType: 'specialization', title: 'X', acfFields });
   const stored = wp.posts.get(result.id);
   assert.ok(!('linked_university' in stored.acf) && !('linked_course' in stored.acf));
