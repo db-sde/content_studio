@@ -100,7 +100,7 @@ test('the intern edits a micro app draft\'s text fields, as they couldn\'t on a 
 
   // Another intern still can't; nor can she once it's gone back to the Senior.
   const other = await t.api(mistu, 'PUT', `/api/drafts/${id}`, { formData: { about_content: 'Not mine.' } });
-  assert.ok(other.status === 403 || other.body.skippedKeys?.includes('about_content'), JSON.stringify(other.body));
+  assert.ok([403, 409].includes(other.status) || other.body.skippedKeys?.includes('about_content'), JSON.stringify(other.body));
   await t.query("UPDATE drafts SET status = 'senior_review' WHERE id = $1", [id]);
   const late = await t.api(harshita, 'PUT', `/api/drafts/${id}`, { formData: { about_content: 'Too late.' } });
   assert.ok(late.status === 403 || late.body.skippedKeys?.includes('about_content'), JSON.stringify(late.body));

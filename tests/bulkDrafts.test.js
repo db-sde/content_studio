@@ -121,7 +121,9 @@ test('a Senior moves drafts in bulk the ways they can one by one, never to Appro
   assert.match(refused.body.failed[0].error, /can't move a draft from Admin Review to Intern Editing/);
   assert.equal((await row(atAdmin)).assigned_to_user_id, mistu.id);
   const parserNoIntern = await draft({ status: 'senior_review', source: 'parser' });
-  assert.match((await bulk(senior, { ids: [parserNoIntern], action: 'move', targetStatus: 'intern_editing' })).body.failed[0].error, /assign it to an intern/);
+  // A micro app page sent back with no intern goes to the interns' bucket, for any intern to pick up.
+  assert.deepEqual((await bulk(senior, { ids: [parserNoIntern], action: 'move', targetStatus: 'intern_editing' })).body.done, [parserNoIntern]);
+  assert.deepEqual([(await row(parserNoIntern)).status, (await row(parserNoIntern)).assigned_to_user_id], ['intern_editing', null]);
 
   assert.equal((await bulk(senior, { ids: [ready], action: 'move', targetStatus: 'approved' })).status, 403);
   const a = await draft({ status: 'senior_review' });

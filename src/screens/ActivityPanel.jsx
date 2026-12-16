@@ -99,6 +99,8 @@ export const ActivityPanel = ({ onClose, onOpenDraft }) => {
                           ) : (
                             <><span className="font-bold">{counterpartName(item)}</span> assigned this draft to you</>
                           )
+                        ) : item.type === 'sent_to_interns' ? (
+                          <><span className="font-bold">{counterpartName(item)}</span> put this page in the interns' bucket</>
                         ) : item.direction === 'sent' ? (
                           <>You {NOTIFICATION_TYPE_VERBS[item.type]} to <span className="font-bold">{counterpartName(item)}</span></>
                         ) : (

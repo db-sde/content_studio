@@ -50,7 +50,7 @@ import { NOTIFICATION_TYPE_VERBS } from './utils/notificationFormat';
 import { useActivePolling, POLL_INTERVAL_MS, LIST_POLL_INTERVAL_MS, SLOW_POLL_INTERVAL_MS } from './utils/useActivePolling';
 import * as draftsClient from './services/draftsClient';
 import * as notificationsClient from './services/notificationsClient';
-import { canEditField, getLockReason } from './utils/permissions';
+import { canEditField, getLockReason, isInInternBucket } from './utils/permissions';
 import { normalizeKey, parseBulkPasteLines, extractRepeaterBlocks, fieldNamesOf } from './utils/pasteParsing';
 import { useAuth } from './context/AuthContext';
 import { useToast } from './context/ToastContext';
@@ -118,7 +118,18 @@ const ALL_DRAFT_STATUSES = ['intern_editing', 'senior_review', 'admin_review', '
 // Falls back to the creator fields so the UI still works against a backend that hasn't yet been
 // redeployed with assignment support (no owner_* in the list response).
 const ownerIdOf = (draft) => draft.owner_user_id ?? draft.created_by_user_id;
-const ownerNameOf = (draft) => draft.owner_name ?? draft.created_by_name;
+// A micro app page no intern has taken yet sits in the interns' bucket - its "owner" is the Document
+// Parser account, which nobody is, so it's shown as the bucket instead.
+const INTERN_BUCKET_LABEL = "Interns' bucket";
+const ownerNameOf = (draft) => (draft.source === 'parser' && !draft.assigned_to_user_id)
+  ? INTERN_BUCKET_LABEL
+  : (draft.owner_name ?? draft.created_by_name);
+// May this intern edit this draft? Theirs, or a micro app page in the interns' bucket (any intern's
+// until one of them saves a change to it, which makes it theirs - see isInInternBucket).
+const internMayEdit = (draft, userId) => ownerIdOf(draft) === userId || isInInternBucket(draft);
+// The micro app credits its own Document Parser account as a page's submitter until an intern sends it
+// on - not a person, so there's no "Submitted by" to show yet.
+const sentInByMicroApp = (draft) => draft.source === 'parser' && draft.submitted_by_user_id === draft.created_by_user_id;
 
 const DRAFT_FILTER_KEYS = ['all', ...ALL_DRAFT_STATUSES, 'sent_back', 'duplicates'];
 
@@ -339,10 +350,15 @@ function ContentStudioApp() {
   // the Drafts tab lists the ones made here. Each draft shows in one tab only.
   const parserDrafts = useMemo(() => drafts.filter(d => d.source === 'parser'), [drafts]);
   const ownDrafts = useMemo(() => drafts.filter(d => d.source !== 'parser'), [drafts]);
-  const parserWaitingCount = parserDrafts.filter(d => d.status === 'senior_review').length;
-  const isDraftOwner = currentUser.role !== 'intern' || !activeDraftMeta || ownerIdOf(activeDraftMeta) === currentUser.id;
-  // A draft from the micro app: its text fields hold the Word document's text, which the Intern it's
-  // assigned to corrects - so they're editable for that Intern, where a draft made here keeps its
+  // Micro app pages in the interns' bucket, waiting for an intern to pick them up.
+  const parserWaitingCount = parserDrafts.filter(d => isInInternBucket(d)).length;
+  // A micro app page in the interns' bucket is every intern's until one of them takes it.
+  // (Spelled out rather than calling isInInternBucket: the React Compiler lint rejects the component
+  // when this line calls a function on activeDraftMeta. Same rule as isInInternBucket.)
+  const isDraftOwner = currentUser.role !== 'intern' || !activeDraftMeta || ownerIdOf(activeDraftMeta) === currentUser.id
+    || (activeDraftMeta.source === 'parser' && activeDraftMeta.status === 'intern_editing' && !activeDraftMeta.assigned_to_user_id);
+  // A draft from the micro app: its text fields hold the Word document's text, which the Intern
+  // working on it corrects - so they're editable for that Intern, where a draft made here keeps its
   // AI-written fields locked (see canEditField). Otherwise both kinds of draft work the same.
   const fromDocument = activeDraftMeta?.source === 'parser';
   const [draftsSearch, setDraftsSearch] = useState('');
@@ -629,7 +645,7 @@ function ContentStudioApp() {
   // to act on a bounced-back draft. prioritized_at used to pin it for everyone, which is why a
   // Senior's own revert-to-intern kept floating at the top of the Senior's list as if still theirs.
   const needsMyAttention = (draft) => !!draft.prioritized_at && (
-    (currentUser.role === 'intern' && draft.status === 'intern_editing' && ownerIdOf(draft) === currentUser.id) ||
+    (currentUser.role === 'intern' && draft.status === 'intern_editing' && internMayEdit(draft, currentUser.id)) ||
     (currentUser.role === 'senior' && draft.status === 'senior_review')
   );
 
@@ -880,6 +896,14 @@ function ContentStudioApp() {
       }
     } catch (e) {
       console.error('Error saving draft', e);
+      // Another intern picked up this micro app page first (see claimFromBucket on the server): say
+      // so, and refresh the list so the page shows as theirs (view only) from now on.
+      if (e.code === 'taken_by_another_intern') {
+        setSaveIndicator(null);
+        toast.error(e.message);
+        refreshDraftsList();
+        return;
+      }
     }
 
     setTimeout(() => {
@@ -931,8 +955,11 @@ function ContentStudioApp() {
       await refreshDraftsList();
       // A micro app draft waiting in Senior Review goes to Intern Editing with its intern (see the
       // server's assignDraftTo), so the intern can start on it.
+      const cleared = drafts.find(d => d.id === draftId)?.source === 'parser'
+        ? "Assignment cleared - this page is back in the interns' bucket for any intern to pick up."
+        : 'Assignment cleared - this draft is back with its creator.';
       toast.success(!userId
-        ? 'Assignment cleared - this draft is back with its creator.'
+        ? cleared
         : handedOver
           ? `Assigned to ${internName} and moved to Intern Editing so they can work on it - they've been notified.`
           : `Assigned to ${internName} - they've been notified.`);
@@ -1980,7 +2007,7 @@ function ContentStudioApp() {
                   <span className="bg-navy-soft text-navy text-[10px] font-bold px-1.5 py-0.5 rounded-full">{parserDrafts.length}</span>
                 )}
                 {parserWaitingCount > 0 && (
-                  <span className="bg-orange text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full" title="Waiting in Senior Review">{parserWaitingCount} new</span>
+                  <span className="bg-orange text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full" title="In the interns' bucket - no intern has picked them up yet">{parserWaitingCount} new</span>
                 )}
               </button>
             </div>
@@ -2162,7 +2189,7 @@ function ContentStudioApp() {
                     {isParserTab ? 'From Micro App' : 'Saved Drafts'}
                   </h2>
                   <div className="flex items-center gap-4">
-                    {filteredDrafts.length > 0 && (
+                    {filteredDrafts.length > 0 && !(isParserTab && currentUser.role === 'intern') && (
                       <button
                         onClick={() => deleteShownDrafts(filteredDrafts, anyFilterActive)}
                         disabled={isBulkActing}
@@ -2279,7 +2306,7 @@ function ContentStudioApp() {
                       <>
                         <p className="text-sm text-navy font-semibold">Nothing sent from the micro app yet</p>
                         <p className="text-xs text-muted mt-1 max-w-sm mx-auto">
-                          Pages sent with "Send to Content Studio" in the micro app land here, in Senior Review, with their Word document attached.
+                          Pages sent with "Send to Content Studio" in the micro app land here, in the interns' bucket with their Word document attached. Any intern can pick one up: the first to save a change gets it.
                         </p>
                       </>
                     ) : (
@@ -2408,7 +2435,7 @@ function ContentStudioApp() {
                               {draft.assigned_to_user_id && draft.assigned_to_user_id !== draft.created_by_user_id && (
                                 <span className="block text-[10px] text-muted mt-0.5">Created by {draft.created_by_name}</span>
                               )}
-                              {draft.submitted_by_name && (
+                              {draft.submitted_by_name && !sentInByMicroApp(draft) && (
                                 <span className="block text-[10px] text-muted mt-0.5">Submitted by {draft.submitted_by_name}</span>
                               )}
                             </td>
@@ -2488,7 +2515,7 @@ function ContentStudioApp() {
                             </td>
                             <td className="py-4 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="flex justify-end gap-2">
-                                {currentUser.role === 'intern' && ownerIdOf(draft) !== currentUser.id ? (
+                                {currentUser.role === 'intern' && !internMayEdit(draft, currentUser.id) ? (
                                   <button
                                     onClick={() => loadDraft(draft)}
                                     className="flex items-center gap-1 text-xs bg-off text-muted hover:text-navy font-semibold px-3 py-1.5 rounded transition-all"
@@ -2505,13 +2532,17 @@ function ContentStudioApp() {
                                     >
                                       Continue
                                     </button>
-                                    <button
-                                      onClick={(e) => deleteDraft(draft.id, e)}
-                                      className="text-danger hover:text-danger-hover hover:bg-danger-soft p-1.5 rounded transition-colors"
-                                      title="Delete Draft"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    {/* An intern deletes only drafts they made themselves (the server's rule) - not a
+                                        page from the micro app or one a Senior handed them. */}
+                                    {(currentUser.role !== 'intern' || draft.created_by_user_id === currentUser.id) && (
+                                      <button
+                                        onClick={(e) => deleteDraft(draft.id, e)}
+                                        className="text-danger hover:text-danger-hover hover:bg-danger-soft p-1.5 rounded transition-colors"
+                                        title="Delete Draft"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    )}
                                   </>
                                 )}
                               </div>
@@ -2591,7 +2622,7 @@ function ContentStudioApp() {
                           />
                         )}
                       </span>
-                      {activeDraftMeta.submitted_by_name && (
+                      {activeDraftMeta.submitted_by_name && !sentInByMicroApp(activeDraftMeta) && (
                         <span>· Submitted by <span className="font-bold text-white">{activeDraftMeta.submitted_by_name}</span></span>
                       )}
                       {activeDraftMeta.last_edited_by_name && (

@@ -14,9 +14,18 @@
 // - Intern, AI field on a draft from the micro app (fromDocument): true while the draft is with them -
 //   its text came from the Word document, not the AI, and correcting it is the Intern's job there.
 // - Intern who isn't this draft's owner (isDraftOwner false): always false - they can read it, not edit it.
+//   (A micro app page in the interns' bucket counts as every intern's - see isInInternBucket.)
 // - Anything else (draft in senior_review/admin_review/approved, etc.): false for the Intern.
 // - An image (IMAGE) on an approved draft: false for everyone - it's what gets published; reopen the
 //   draft to change it.
+// The interns' bucket: a page from the micro app that's with the interns (Intern Editing) but not yet
+// any one intern's. The micro app doesn't know who should write it up, so any intern may open and edit
+// it; the first to save changes takes it (claimFromBucket in routes/drafts.js), and from then on it's
+// theirs alone, like any assigned draft. A Senior/Admin can still give it to a named intern.
+export function isInInternBucket(draft) {
+  return !!draft && draft.source === 'parser' && draft.status === 'intern_editing' && !draft.assigned_to_user_id;
+}
+
 export function canEditField(field, { role, draftStatus, allowInternAiEdit, isDraftOwner = true, fromDocument = false }) {
   if (field.type === 'IMAGE' && draftStatus === 'approved') return false;
   if (role === 'senior' || role === 'admin') return true;

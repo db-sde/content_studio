@@ -8,7 +8,8 @@ export const NOTIFICATION_TYPE_VERBS = {
   reverted_to_intern: 'sent back for revisions',
   reverted_to_senior: 'sent back for revisions',
   assigned_to_intern: 'assigned you',
-  unassigned_from_intern: 'took you off'
+  unassigned_from_intern: 'took you off',
+  sent_to_interns: 'put a page in the interns\' bucket'
 };
 
 // The backend's iso_now() (server/db/migrations_pg/001_init.sql) already returns a full

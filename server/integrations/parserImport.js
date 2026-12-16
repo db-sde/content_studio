@@ -1,6 +1,6 @@
 // Drafts sent by the DegreeBaba document parser (micro app). The parser reads a page's Word
-// document and pre-fills the fields; the draft lands in Senior Review with the document attached,
-// and the senior completes it from the document. Content Studio is the only thing that publishes to
+// document and pre-fills the fields; the draft lands in the interns' bucket (Intern Editing) with the
+// document attached, an intern completes it from the document and sends it on to the senior. Content Studio is the only thing that publishes to
 // WordPress — the parser no longer does.
 //
 // The parser sends its own field names (close to WordPress's); this file translates them into
@@ -142,7 +142,7 @@ export function toFormData(pageType, payload, relationshipHints = {}) {
   return { formData: normalizeLoadedFormData(formData, pageType), unmapped };
 }
 
-// The hand-off note the senior sees on the draft.
+// The hand-off note whoever picks the draft up sees on it.
 export function handOffRemark({ filename, flags = [], unmapped = [], hasDocument }) {
   const lines = [`Imported from the document${filename ? ` "${filename}"` : ''} by the parser.`];
   lines.push(hasDocument

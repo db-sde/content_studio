@@ -1,5 +1,5 @@
 // Drafts handed over by the document parser (micro app): signed server-to-server import, straight
-// into Senior Review with the Word document attached, the parser's field names translated into
+// into the interns' bucket (Intern Editing, no intern yet) with the Word document attached, the parser's field names translated into
 // Content Studio's.
 import './helpers/env.js';
 import { test, before, after } from 'node:test';
@@ -62,7 +62,7 @@ test('unsigned, wrongly signed or stale requests are refused', async () => {
   assert.equal(rows[0].n, 0);
 });
 
-test('a course arrives in Senior Review, fields translated, with the document and a remark for seniors', async () => {
+test('a course arrives in the interns\' bucket, fields translated, with the document and a remark for interns', async () => {
   const doc = Buffer.from('PK fake docx bytes for the test');
   const res = await send({
     pageType: 'course', uploadId: '481', filename: 'Copy of Amity University Online MBA program.docx',
@@ -71,13 +71,14 @@ test('a course arrives in Senior Review, fields translated, with the document an
     document: doc.toString('base64')
   });
   assert.equal(res.status, 201, JSON.stringify(res.body));
-  assert.equal(res.body.status, 'senior_review');
+  assert.equal(res.body.status, 'intern_editing');
   assert.deepEqual(res.body.unmapped, ['some_parser_only_field']);
 
   const draft = await t.api(S, 'GET', `/api/drafts/${res.body.draftId}`);
   assert.equal(draft.status, 200);
   const d = draft.body.draft;
-  assert.equal(d.status, 'senior_review');
+  assert.equal(d.status, 'intern_editing');
+  assert.equal(d.assigned_to_user_id, null, 'no one intern\'s yet - the bucket');
   assert.equal(d.source, 'parser');
   assert.equal(d.source_filename, 'Copy of Amity University Online MBA program.docx');
   const f = d.form_data;
@@ -100,8 +101,8 @@ test('a course arrives in Senior Review, fields translated, with the document an
 
   const { rows } = await t.query("SELECT type, recipient_role, message FROM notifications WHERE draft_id = $1", [res.body.draftId]);
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].type, 'sent_to_senior');
-  assert.equal(rows[0].recipient_role, 'senior');
+  assert.equal(rows[0].type, 'sent_to_interns');
+  assert.equal(rows[0].recipient_role, 'intern');
   assert.match(rows[0].message, /Imported from the document/);
   assert.match(rows[0].message, /Hiring partner names also appear/);
 });
@@ -175,7 +176,7 @@ test('university and specialization fields are translated too', () => {
   assert.equal(spec.linked_course, 'Sikkim Manipal Online MBA program');
 });
 
-test('an intern can see the document too (only seniors get the hand-off notification)', async () => {
+test('an intern can download the Word document', async () => {
   const { rows } = await t.query("SELECT id FROM drafts WHERE source_ref = '481'");
   const file = await fetch(`${t.baseUrl}/api/drafts/${rows[0].id}/source-document`, { headers: { cookie: I.cookie } });
   assert.equal(file.status, 200);
@@ -205,24 +206,14 @@ for (const pageType of ['university', 'course', 'specialization']) {
   });
 }
 
-test('sent back to an intern: the intern it is assigned to can edit it', async () => {
+test('any intern can edit a page from the micro app straight away; the first to save takes it', async () => {
   const res = await send({ pageType: 'course', uploadId: 'to-intern', payload: { program_name: 'Some Online MBA program' } });
   const id = res.body.draftId;
-  // While it's with the senior, an intern's edits are not applied.
-  let put = await t.api(I, 'PUT', `/api/drafts/${id}`, { formData: { program_name: 'Intern edit' } });
-  assert.deepEqual(put.body.skippedKeys, ['program_name']);
-  // No intern yet: sending it back would leave it with no one able to edit it, so it's refused.
-  const refused = await t.api(S, 'PATCH', `/api/drafts/${id}/status`, { action: 'revert-to-intern', message: 'please fill' });
-  assert.equal(refused.status, 409);
-  assert.match(refused.body.error || refused.body.message || '', /assign it to an intern/);
-  // Given to an intern, it's handed over - to Intern Editing, with them - and they can edit it.
-  const assigned = await t.api(S, 'PATCH', `/api/drafts/${id}/assign`, { userId: I.id });
-  assert.equal(assigned.status, 200);
-  assert.equal(assigned.body.handedOver, true);
-  assert.equal(assigned.body.draft.status, 'intern_editing');
-  put = await t.api(I, 'PUT', `/api/drafts/${id}`, { formData: { program_name: 'Intern edit' } });
+  const put = await t.api(I, 'PUT', `/api/drafts/${id}`, { formData: { program_name: 'Intern edit' } });
   assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(put.body.skippedKeys, undefined);
   assert.equal(put.body.draft.form_data.program_name, 'Intern edit');
+  assert.equal(put.body.draft.assigned_to_user_id, I.id);
 });
 
 test('the micro app\'s uploaded images fill the Hero / Certificate Image fields instead of "Not imported"', async () => {
@@ -235,7 +226,7 @@ test('the micro app\'s uploaded images fill the Hero / Certificate Image fields 
     const draft = (await t.api(S, 'GET', `/api/drafts/${res.body.draftId}`)).body.draft;
     assert.equal(draft.form_data.hero_image, hero);
     assert.equal(draft.form_data.certificate_image, certificate);
-    const remark = (await t.query("SELECT message FROM notifications WHERE draft_id = $1 AND type = 'sent_to_senior'", [res.body.draftId])).rows[0].message;
+    const remark = (await t.query("SELECT message FROM notifications WHERE draft_id = $1 AND type = 'sent_to_interns'", [res.body.draftId])).rows[0].message;
     assert.doesNotMatch(remark, /Not imported[^\n]*(hero_image|certificate_image)/);
   }
   // A university page has a hero image but no certificate image: that one stays "Not imported".

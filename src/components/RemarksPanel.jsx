@@ -7,7 +7,8 @@ const REMARK_ACTIONS = {
   reverted_to_intern: 'sent it back to the intern',
   reverted_to_senior: 'sent it back to the senior',
   sent_to_senior: 'sent it for review',
-  sent_to_admin: 'sent it for final review'
+  sent_to_admin: 'sent it for final review',
+  sent_to_interns: 'sent it to the interns\' bucket'
 };
 
 const SHOWN_BY_DEFAULT = 3;

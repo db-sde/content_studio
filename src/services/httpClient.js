@@ -57,7 +57,10 @@ export async function request(path, { method = 'GET', body, retryWhileWaking = m
     const payload = res ? await errorPayloadOf(res) : null;
     // Our own server answered with an error (including its 502 for "WordPress refused"): report it.
     if (res && (payload?.error || !WAKING_STATUSES.has(res.status))) {
-      throw new Error(payload?.error || `Request to ${path} failed (${res.status})`);
+      const err = new Error(payload?.error || `Request to ${path} failed (${res.status})`);
+      err.status = res.status;
+      if (payload?.code) err.code = payload.code;
+      throw err;
     }
 
     // No answer from our server: it is (most likely) still starting up.

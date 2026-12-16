@@ -180,6 +180,18 @@ export async function setDraftAssignee(id, userId) {
   return getDraftById(id);
 }
 
+// An intern takes a page from the interns' bucket (see isInInternBucket in src/utils/permissions.js).
+// Only if it's still in the bucket at this moment - two interns saving the same page at once can't
+// both get it. Returns the draft if this intern now has it, else null.
+export async function claimDraftFromBucket(id, userId) {
+  const db = await getDb();
+  const { rowCount } = await db.query(`
+    UPDATE drafts SET assigned_to_user_id = $1
+    WHERE id = $2 AND source = 'parser' AND status = 'intern_editing' AND assigned_to_user_id IS NULL
+  `, [userId, id]);
+  return rowCount ? getDraftById(id) : null;
+}
+
 // Who most recently sent this draft to the Senior - shown in the Saved Drafts list as the Intern
 // who "submitted" it, distinct from who merely created it or last touched it.
 export async function setDraftSubmittedBy(id, userId) {

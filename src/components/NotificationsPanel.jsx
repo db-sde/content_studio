@@ -7,7 +7,8 @@ const TYPE_ICON = {
   reverted_to_intern: CornerDownRight,
   reverted_to_senior: CornerDownRight,
   assigned_to_intern: UserPlus,
-  unassigned_from_intern: UserMinus
+  unassigned_from_intern: UserMinus,
+  sent_to_interns: Send
 };
 
 // Neither role has any way to know the other has acted other than through this app — this panel

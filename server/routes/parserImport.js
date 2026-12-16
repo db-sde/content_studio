@@ -2,8 +2,8 @@
 //
 // Not behind the session login: the parser is a server, not a person. Instead every request is
 // signed with PARSER_IMPORT_SECRET (HMAC-SHA256 over "<timestamp>.<raw body>", 5-minute window),
-// and the route only ever creates a draft in Senior Review — it can't read, change or publish
-// anything else. Mounted with its own raw-body parser (the original Word file makes the body
+// and the route only ever creates a draft in the interns' bucket (Intern Editing, no intern yet - see
+// isInInternBucket in src/utils/permissions.js) — it can't read, change or publish anything else. Mounted with its own raw-body parser (the original Word file makes the body
 // larger than the app's 1 MB JSON limit, and the signature is checked on the exact bytes).
 import { config } from '../config.js';
 import { getDb } from '../db/index.js';
@@ -64,7 +64,7 @@ export async function importParserDraft(req, res, next) {
       await client.query(`
         INSERT INTO drafts (id, page_type, form_data_json, status, created_by_user_id, last_edited_by_user_id,
                             submitted_by_user_id, source, source_ref, source_filename)
-        VALUES ($1, $2, $3, 'senior_review', $4, $4, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, 'intern_editing', $4, $4, $4, $5, $6, $7)
       `, [id, pageType, JSON.stringify(formData), parserUserId, PARSER_SOURCE, String(uploadId), safeName]);
       if (docBytes) {
         await client.query('INSERT INTO draft_source_documents (draft_id, filename, content) VALUES ($1, $2, $3)',
@@ -72,15 +72,16 @@ export async function importParserDraft(req, res, next) {
       }
     });
 
+    // Every intern hears about it - it's in their bucket for any of them to pick up.
     await createNotification({
       draftId: id,
-      type: 'sent_to_senior',
+      type: 'sent_to_interns',
       message: handOffRemark({ filename: safeName, flags: Array.isArray(flags) ? flags : [], unmapped, hasDocument: !!docBytes }),
       createdByUserId: parserUserId,
-      recipientRole: 'senior'
+      recipientRole: 'intern'
     });
 
-    res.status(201).json({ draftId: id, status: 'senior_review', existed: false, unmapped });
+    res.status(201).json({ draftId: id, status: 'intern_editing', existed: false, unmapped });
   } catch (err) {
     next(err);
   }

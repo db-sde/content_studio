@@ -33,7 +33,7 @@ function receiveOneFile(req, res) {
   });
 }
 
-export function registerDraftImageRoutes(router, { loadDraftOr404, isDraftOwnerOrNotIntern }) {
+export function registerDraftImageRoutes(router, { loadDraftOr404, isDraftOwnerOrNotIntern, claimFromBucket = async (user, draft) => draft }) {
   // What the editor shows for the draft's images: whether uploads are possible at all, the limits,
   // and what's known about each uploaded file (name, size, pixel size).
   router.get('/:id/images', asyncRoute(async (req, res) => {
@@ -70,6 +70,8 @@ export function registerDraftImageRoutes(router, { loadDraftOr404, isDraftOwnerO
         : `You can't change "${field.label}" on this draft right now.`, 'locked');
     }
     if (!isCloudinaryConfigured()) throw fail(503, CLOUDINARY_NOT_CONFIGURED, 'cloudinary_not_configured');
+    // An intern's upload to a micro app page in the interns' bucket takes the page (see routes/drafts.js).
+    await claimFromBucket(req.currentUser, draft);
 
     const file = await receiveOneFile(req, res);
     if (!file) throw fail(400, 'No image was sent. Choose a file and try again.', 'bad_request');

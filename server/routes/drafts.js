@@ -4,7 +4,7 @@ import { asyncRoute } from '../middleware/errorHandler.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { imageGenerationLimiter } from '../middleware/limits.js';
 import { requireAiBudget } from '../ai/budget.js';
-import { createDraft, getDraftById, getDraftStatusInfo, getDraftOwnerId, listDrafts, updateDraftFormData, updateDraftStatus, setAllowInternAiEdit, setDraftPriority, setDraftSubmittedBy, setDraftAssignee, setWordpressPublishInfo, deleteDraft } from '../repositories/draftsRepo.js';
+import { createDraft, getDraftById, getDraftStatusInfo, getDraftOwnerId, listDrafts, updateDraftFormData, updateDraftStatus, setAllowInternAiEdit, setDraftPriority, setDraftSubmittedBy, setDraftAssignee, claimDraftFromBucket, setWordpressPublishInfo, deleteDraft } from '../repositories/draftsRepo.js';
 import { getUserById, listActiveInterns } from '../repositories/usersRepo.js';
 import { generateAllAiFields } from '../ai/batchGenerate.js';
 import { getGenerationLogsByDraft, getGenerationUsageForDraft } from '../repositories/generationLogsRepo.js';
@@ -12,6 +12,7 @@ import { getEvaluationLogsByDraft, getEvaluationUsageForDraft } from '../reposit
 import { getFieldRecordsByDraft } from '../repositories/fieldRecordsRepo.js';
 import { computeCostUsdForUsage, usdToInr } from '../ai/pricing.js';
 import { canEditFieldServer } from '../utils/serverPermissions.js';
+import { isInInternBucket } from '../../src/utils/permissions.js';
 import { validateFactsOnly, validateState, transformToACF } from '../../src/config/schemas.js';
 import { createNotification, listDraftRemarks } from '../repositories/notificationsRepo.js';
 import { publishDraftToWordPress } from '../integrations/wordpressClient.js';
@@ -55,7 +56,7 @@ const DRAFT_STATUSES = ['intern_editing', 'senior_review', 'admin_review', 'appr
 // Admin doing this already knows (nothing to notify about their own action), and nothing "sent" a
 // draft to Approved in the hand-off sense.
 const ADMIN_OVERRIDE_NOTIFY = {
-  intern_editing: (draft) => ({ type: 'reverted_to_intern', recipientUserId: getDraftOwnerId(draft) }),
+  intern_editing: (draft) => ({ type: 'reverted_to_intern', ...internRecipientOf(draft) }),
   senior_review: () => ({ type: 'reverted_to_senior', recipientRole: 'senior' })
 };
 
@@ -91,13 +92,43 @@ async function loadDraftOr404(id) {
 // never assigned - whoever created it (see getDraftOwnerId). A revert-to-intern notification goes
 // to exactly that user. Interns may only edit drafts they own; a different Intern can still open one
 // to read it, but not change it. Seniors and Admins are never restricted - they review and edit
-// every draft by design.
+// every draft by design. A micro app page in the interns' bucket is every intern's until one of them
+// takes it (claimFromBucket).
 function isDraftOwnerOrNotIntern(user, draft) {
-  return user.role !== 'intern' || getDraftOwnerId(draft) === user.id;
+  return user.role !== 'intern' || getDraftOwnerId(draft) === user.id || isInInternBucket(draft);
+}
+
+// An intern working on a page in the interns' bucket takes it: from now on it's theirs alone, like a
+// draft assigned to them. Called before their first change is written (a save, an image, Generate
+// All, sending it on). Anyone else, or a draft not in the bucket, is returned unchanged. If another
+// intern took it a moment earlier, says so (409) rather than writing over their work.
+async function claimFromBucket(user, draft) {
+  if (user.role !== 'intern' || !isInInternBucket(draft)) return draft;
+  const claimed = await claimDraftFromBucket(draft.id, user.id);
+  if (claimed) return claimed;
+  throw await takenByAnotherIntern(draft.id);
+}
+
+// The error for an intern whose change to a micro app page lost the race: someone else has it now.
+async function takenByAnotherIntern(draftId) {
+  const latest = await getDraftById(draftId);
+  const holder = latest?.assigned_to_user_id ? await getUserById(latest.assigned_to_user_id) : null;
+  const err = new Error(`${holder?.name || 'Another intern'} has already picked up this page - it's theirs now, so your changes weren't saved.`);
+  err.status = 409;
+  err.code = 'taken_by_another_intern';
+  return err;
+}
+
+// Who to tell when a draft comes back to the interns: its intern - or, for a micro app page no intern
+// has taken yet, every intern (it's back in their bucket).
+function internRecipientOf(draft) {
+  return draft.source === 'parser' && !draft.assigned_to_user_id
+    ? { recipientRole: 'intern' }
+    : { recipientUserId: getDraftOwnerId(draft) };
 }
 
 // Hero / Certificate image uploads (GET /:id/images, POST /:id/images/:fieldKey) - see draftImages.js.
-registerDraftImageRoutes(draftsRouter, { loadDraftOr404, isDraftOwnerOrNotIntern });
+registerDraftImageRoutes(draftsRouter, { loadDraftOr404, isDraftOwnerOrNotIntern, claimFromBucket });
 
 function assertCanActAsOwner(user, draft) {
   if (!isDraftOwnerOrNotIntern(user, draft)) {
@@ -139,9 +170,9 @@ draftsRouter.post('/', asyncRoute(async (req, res) => {
 //     assignment). An Admin can move a draft to any status; a Senior only the ways they can move one
 //     draft (Intern Editing -> Senior Review -> Admin Review, or back to Intern Editing), never to
 //     Approved. Both together hand drafts to an intern at a stage - e.g.
-//     "Intern Editing, with Harshita". The intern is assigned first (a draft from the micro app
-//     can't go to Intern Editing without one), which is allowed for an approved draft too because
-//     the same move takes it out of Approved. The intern is told once per draft, not twice.
+//     "Intern Editing, with Harshita". The intern is assigned first (a micro app page sent to Intern
+//     Editing with no intern goes to the interns' bucket), which is allowed for an approved draft too
+//     because the same move takes it out of Approved. The intern is told once per draft, not twice.
 // Returns { done: [id], unchanged: [id], failed: [{ id, error }] }.
 const BULK_LIMIT = 500;
 // The status moves a Senior can make one draft at a time, as the named action each one is.
@@ -390,9 +421,18 @@ draftsRouter.put('/:id', asyncRoute(async (req, res) => {
   // rewrite the whole draft and bump its updated_at (which also made "Last Edited" lie and reshuffled
   // the list order). Skipping the write keeps both the database quiet and the timestamp honest.
   if (appliedChanges === 0) {
+    // An intern whose changes to a micro app page were all refused because another intern picked it up
+    // first is told so - otherwise their autosave would quietly drop the work.
+    if (skippedKeys.length && req.currentUser.role === 'intern' && draft.source === 'parser'
+      && draft.status === 'intern_editing' && !permissionCtx.isDraftOwner) {
+      throw await takenByAnotherIntern(draft.id);
+    }
     res.json({ draft, skippedKeys: skippedKeys.length ? skippedKeys : undefined });
     return;
   }
+
+  // An intern's first change to a page in the interns' bucket takes it (claimFromBucket).
+  await claimFromBucket(req.currentUser, draft);
 
   // Only stamp "last edited by" when something was actually changed - autosave fires on a timer
   // regardless of edits, and a Senior merely having a draft open must not displace the Intern
@@ -514,7 +554,9 @@ async function assignDraftTo(draft, rawUserId, currentUser, { leavingApproved = 
           type: 'unassigned_from_intern',
           message: userId !== null
             ? `Reassigned to ${newOwner?.name || 'another intern'}`
-            : `Assignment cleared - back with ${newOwner?.name || 'its creator'}`,
+            : draft.source === 'parser'
+              ? 'Assignment cleared - back in the interns\' bucket'
+              : `Assignment cleared - back with ${newOwner?.name || 'its creator'}`,
           createdByUserId: me,
           recipientUserId: previousOwnerId
         });
@@ -552,6 +594,7 @@ draftsRouter.post(
     if (draft.status !== 'intern_editing') {
       const err = new Error('This draft is not with the intern right now'); err.status = 409; throw err;
     }
+    await claimFromBucket(req.currentUser, draft);
     // The "Generate All AI Fields" button is only enabled client-side once every non-AI required
     // field is filled — enforced here too so a direct API call can't trigger generation grounded
     // in incomplete facts.
@@ -638,7 +681,7 @@ const STATUS_ACTIONS = {
     allowed: [{ role: 'senior', from: 'senior_review' }, { role: 'admin', from: 'admin_review' }],
     newStatus: 'intern_editing',
     priority: 'set',
-    notify: (draft) => ({ type: 'reverted_to_intern', recipientUserId: getDraftOwnerId(draft) })
+    notify: (draft) => ({ type: 'reverted_to_intern', ...internRecipientOf(draft) })
   },
   'revert-to-senior': {
     allowed: [{ role: 'admin', from: 'admin_review' }],
@@ -657,17 +700,6 @@ const STATUS_ACTIONS = {
   }
 };
 
-// A draft sent from the micro app is credited to the Document Parser account, which no one can
-// sign in as. Sending it to Intern Editing before a Senior/Admin has assigned it to an intern would
-// leave it with no one able to edit it (and the "sent back" notice addressed to nobody).
-function assertHasInternBeforeIntern(draft, targetStatus) {
-  if (targetStatus === 'intern_editing' && draft.source === 'parser' && !draft.assigned_to_user_id) {
-    const err = new Error('This draft came from the micro app and has no intern yet - assign it to an intern (Intern column) first, then send it back.');
-    err.status = 409;
-    throw err;
-  }
-}
-
 // Admin override: jump a draft directly to any of the 4 statuses regardless of where it
 // currently is, bypassing the normal Intern -> Senior -> Admin chain - the Admin is the final
 // authority and may need to fix a misrouted draft without forcing it back through every
@@ -683,7 +715,6 @@ async function adminSetStatus(draft, targetStatus, currentUser, { message = null
   if (targetStatus === draft.status) {
     const err = new Error('This draft is already in that status'); err.status = 409; throw err;
   }
-  assertHasInternBeforeIntern(draft, targetStatus);
   if (targetStatus === 'approved' && !validateState(draft.form_data, draft.page_type, { schema: (await getEffectiveSchemas())[draft.page_type] }).isValid) {
     const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
   }
@@ -749,7 +780,6 @@ async function checkStatusAction(draft, action, currentUser) {
   // An Intern can only hand off a draft that is theirs - without this, any Intern could push
   // another Intern's half-finished specialization to the Senior.
   assertCanActAsOwner(currentUser, draft);
-  assertHasInternBeforeIntern(draft, spec.newStatus);
   // An Intern sending on isn't held up by fields only a Senior/Admin may fill; approval still is.
   if (spec.requiresComplete && !validateState(draft.form_data, draft.page_type, {
     schema: (await getEffectiveSchemas())[draft.page_type],
@@ -764,6 +794,8 @@ async function checkStatusAction(draft, action, currentUser) {
 // (the bulk action does when the same move also handed the draft to a new intern, who was told already).
 async function applyStatusAction(draft, action, currentUser, { message = null, notify = true } = {}) {
   const spec = await checkStatusAction(draft, action, currentUser);
+  // An intern sending on a page straight from the interns' bucket takes it first - it's their work.
+  draft = await claimFromBucket(currentUser, draft);
 
   let updated = await updateDraftStatus(draft.id, spec.newStatus);
   if (action === 'send-to-senior') updated = await setDraftSubmittedBy(draft.id, currentUser.id);
