@@ -97,3 +97,42 @@ export async function warmCache({ system, cachedPrefix, timeoutMs = 30000, model
 
   return { usage: usageFrom(response) };
 }
+
+// ---------------------------------------------------------------- batches
+// Many requests handed over together cost half, and are answered within a day (most within the hour).
+// (platform.claude.com/docs/en/build-with-claude/batch-processing)
+
+// `requests`: [{ id, model, system, prompt, schema, effort, maxTokens }]. Each is answered with JSON that
+// follows its `schema`. Returns the batch's id.
+export async function submitBatch(requests, { timeoutMs = 120000 } = {}) {
+  const batch = await getClient().messages.batches.create({
+    requests: requests.map(({ id, model, system, prompt, schema, effort, maxTokens }) => ({
+      custom_id: id,
+      params: {
+        model, max_tokens: maxTokens, system, messages: [{ role: 'user', content: prompt }],
+        output_config: { effort, format: { type: 'json_schema', schema } }
+      }
+    }))
+  }, { timeout: timeoutMs });
+  return batch.id;
+}
+
+export async function batchHasEnded(batchId, { timeoutMs = 30000 } = {}) {
+  const batch = await getClient().messages.batches.retrieve(batchId, { timeout: timeoutMs });
+  return batch.processing_status === 'ended';
+}
+
+// An ended batch's answers, one at a time and in any order: { id, text, stopReason, usage }, or, when there is
+// none, { id, error, retry }, where `retry` says it may work another time (nothing was billed).
+export async function* batchAnswers(batchId, { timeoutMs = 120000 } = {}) {
+  const answers = await getClient().messages.batches.results(batchId, { timeout: timeoutMs });
+  for await (const { custom_id: id, result } of answers) {
+    if (result.type === 'succeeded') {
+      const { message } = result;
+      yield { id, text: message.content.find(block => block.type === 'text')?.text || '', stopReason: message.stop_reason, usage: usageFrom(message) };
+    } else {
+      const problem = result.error?.error;
+      yield { id, error: problem?.message || result.type, retry: problem?.type !== 'invalid_request_error' };
+    }
+  }
+}

@@ -9,6 +9,7 @@ import { listDuePages, savePageSections, markPageUnchanged, markPageFailed, reco
 import { runWithConcurrencyLimit } from '../utils/concurrency.js';
 import { kbBudgetStatus } from './budget.js';
 import { readDocument } from './documents.js';
+import { recheckSources } from './facts.js';
 import { cutIntoSections } from './sections.js';
 
 const AT_ONCE = 3;
@@ -38,6 +39,7 @@ async function indexPage(page) {
   const { embeddings, inputTokens } = await embedTexts(sections.map(s => textToEmbed(page.title, s)), { taskType: 'RETRIEVAL_DOCUMENT' });
   await recordKbUsage({ step: 'embed', pageId: page.id, model: EMBEDDING_MODEL, inputTokens });
   await savePageSections(page.id, { contentHash, sections: sections.map((s, i) => ({ ...s, embedding: embeddings[i] })) });
+  await recheckSources(page.id, text);
   return 'indexed';
 }
 

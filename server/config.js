@@ -66,7 +66,9 @@ export const config = {
     // The content sheet, whose "University Course Map" tab says what each document is.
     sheetId: (process.env.KB_SHEET_ID || '').trim(),
     // The content folders, each with the type of page kept in it.
-    folders: foldersFromEnv('KB_FOLDERS')
+    folders: foldersFromEnv('KB_FOLDERS'),
+    // The Claude model that lists each page's facts. Changing it means every page is read again.
+    model: process.env.KB_MODEL || 'claude-haiku-5-5'
   },
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',
