@@ -1,4 +1,5 @@
 import { getDb } from '../db/index.js';
+import { decodeText } from '../../src/config/textEntities.js';
 
 // The human-readable name of the draft a notification is about, resolved per page type. This used
 // to be a single COALESCE(university_name, university_full_name, program_name, spec_name) - but a
@@ -78,8 +79,9 @@ export async function listNotificationsForUser(user) {
     ORDER BY notifications.created_at DESC
     LIMIT 50
   `, [user.id, user.role]);
-  feedCache.set(cacheKey, { fingerprint, at: Date.now(), rows });
-  return rows;
+  const feed = rows.map(row => ({ ...row, draft_label: decodeText(row.draft_label) }));
+  feedCache.set(cacheKey, { fingerprint, at: Date.now(), rows: feed });
+  return feed;
 }
 
 const FEED_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -124,6 +126,7 @@ export async function listActivityForUser(user) {
 
   return rows.map(row => ({
     ...row,
+    draft_label: decodeText(row.draft_label),
     direction: row.created_by_user_id === user.id ? 'sent' : 'received',
     resolved: row.draft_status !== NOTIFICATION_TARGET_STATUS[row.type]
   }));

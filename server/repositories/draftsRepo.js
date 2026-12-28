@@ -1,4 +1,5 @@
 import { getDb } from '../db/index.js';
+import { decodeText } from '../../src/config/textEntities.js';
 
 export async function createDraft({ id, pageType, formData, createdByUserId }) {
   const db = await getDb();
@@ -33,7 +34,8 @@ export async function getDraftById(id) {
 // "Sharda University Online" vs "Sharda University"), strips punctuation, collapses whitespace.
 // Built from POSIX classes ([[:<:]] word boundary, [^a-z0-9]) rather than \s/\b because this ends
 // up inside a JS template literal, where an unrecognized backslash escape is silently dropped.
-const norm = (col) => `btrim(regexp_replace(regexp_replace(lower(coalesce(${col}, '')), '[[:<:]](online|university|univ|in|and|of|the)[[:>:]]', ' ', 'g'), '[^a-z0-9]+', ' ', 'g'))`;
+// "&amp;" (a Micro App page nobody has opened since it was imported) counts as "&".
+const norm = (col) => `btrim(regexp_replace(regexp_replace(replace(lower(coalesce(${col}, '')), '&amp;', '&'), '[[:<:]](online|university|univ|in|and|of|the)[[:>:]]', ' ', 'g'), '[^a-z0-9]+', ' ', 'g'))`;
 
 // The university half of a duplicate key: the draft's id in the shared university list, so "LPU
 // Online" and "Lovely Professional University" are one university, and the online and distance pages
@@ -122,8 +124,18 @@ export async function listDrafts() {
   // Stored under the fingerprint taken BEFORE the query ran: if something changed in between, the
   // next poll sees a different fingerprint and refreshes - the cache can lag by one poll at worst,
   // never serve a permanently stale list.
-  listCache = { fingerprint, rows };
-  return rows;
+  const drafts = rows.map(withReadableNames);
+  listCache = { fingerprint, rows: drafts };
+  return drafts;
+}
+
+// Names as people read them: a page imported from the Micro App before its "&amp;" was decoded
+// (textEntities.js) still has it stored until someone opens and saves the page.
+const NAME_FIELDS = ['university_name', 'university_full_name', 'program_name', 'spec_name', 'seo_title'];
+export function withReadableNames(row) {
+  const out = { ...row };
+  for (const key of NAME_FIELDS) if (key in out) out[key] = decodeText(out[key]);
+  return out;
 }
 
 let listCache = { fingerprint: null, rows: null };
@@ -206,10 +218,19 @@ export async function setDraftSubmittedBy(id, userId) {
   return getDraftById(id);
 }
 
+// A page going from the interns to the Senior is also copied as it is at that moment, in the same
+// statement: what differs from the copy later is what was changed in review (see reviewRepo.js). A
+// page the Admin sends back to the Senior keeps the copy it had.
 export async function updateDraftStatus(id, status) {
   const db = await getDb();
   await db.query(`
-    UPDATE drafts SET status = $1, updated_at = iso_now() WHERE id = $2
+    WITH handed_over AS (
+      INSERT INTO draft_review_snapshots (draft_id, form_data_json)
+      SELECT id, form_data_json FROM drafts
+      WHERE id = $2 AND $1::text = 'senior_review' AND status IN ('intern_editing', 'generating')
+      ON CONFLICT (draft_id) DO UPDATE SET form_data_json = EXCLUDED.form_data_json, taken_at = iso_now()
+    )
+    UPDATE drafts SET status = $1::text, updated_at = iso_now() WHERE id = $2
   `, [status, id]);
   return getDraftById(id);
 }

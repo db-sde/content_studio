@@ -1,7 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { config, assertWordpressConfigured } from '../config.js';
-import { mapToWordPress, conformToSchema, pickLinkedPost, pageTitle, LINKED_FIELDS, IMAGE_LABELS } from './wordpressAcf.js';
+import { mapToWordPress, conformToSchema, pickLinkedPost, pageTitle, sameOnPage, wordpressSlug, htmlToText, LINKED_FIELDS, IMAGE_LABELS } from './wordpressAcf.js';
 import { sniffImage, extensionForMime, slugify, formatBytes } from '../utils/imageFiles.js';
 import { isSummaryPageType } from '../../src/config/summaryPages.js';
 
@@ -385,6 +385,24 @@ async function attachImages(images, { title, rememberedAttachments = {}, acfSche
   return { featuredMedia, acf, results, warnings };
 }
 
+// A draft's fields as this site takes them: { mapped, conformed, schema, topLevel } - see
+// mapToWordPress and conformToSchema. Blog posts and category pages (src/config/summaryPages.js)
+// publish as the micro app did: their few fields go as they are, with no field-list check; the summary
+// is also the post's body (content); and a new post whose fields WordPress refuses is deleted again.
+async function fieldsToSend(pageType, acfFields) {
+  const mapped = mapToWordPress(acfFields, pageType);
+  if (isSummaryPageType(pageType)) return { mapped, conformed: { fields: mapped.fields, skipped: [] }, schema: null, topLevel: [] };
+  const slug = postTypeSlug(pageType);
+  let schema = null;
+  let topLevel = [];
+  try {
+    ({ schema, topLevel } = await postTypeSchema(slug));
+  } catch (e) {
+    console.warn(`[wordpress] couldn't read the ${slug} field list (${e.message}); going on without the schema check`);
+  }
+  return { mapped, conformed: conformToSchema(mapped.fields, schema), schema, topLevel };
+}
+
 // Publishes one approved draft. `acfFields` is the draft's export (transformToACF, plus generated
 // image URLs); it is mapped onto the site's own fields here (see wordpressAcf.js). Returns
 // { id, link, status, skipped, recreated } - `skipped` lists what had nowhere to go on WordPress;
@@ -403,24 +421,9 @@ async function attachImages(images, { title, rememberedAttachments = {}, acfSche
 export async function publishDraftToWordPress({ pageType, title, acfFields, existingPostId, rememberedAttachments = {} }) {
   assertWordpressConfigured();
   const slug = postTypeSlug(pageType);
-  // Blog posts and category pages (see src/config/summaryPages.js) publish as the micro app did:
-  // their few fields go as they are, with no field-list check; the summary is also the post's body
-  // (content); and a new post whose fields WordPress refuses is deleted again (see below).
   const summaryPage = isSummaryPageType(pageType);
-
-  const mapped = mapToWordPress(acfFields, pageType);
-  let schema = null;
-  let topLevel = [];
-  const skipped = [...mapped.skipped];
-  if (!summaryPage) {
-    try {
-      ({ schema, topLevel } = await postTypeSchema(slug));
-    } catch (e) {
-      console.warn(`[wordpress] couldn't read the ${slug} field list (${e.message}); publishing without the schema check`);
-    }
-  }
-  const conformed = summaryPage ? { fields: mapped.fields, skipped: [] } : conformToSchema(mapped.fields, schema);
-  skipped.push(...conformed.skipped);
+  const { mapped, conformed, schema, topLevel } = await fieldsToSend(pageType, acfFields);
+  const skipped = [...mapped.skipped, ...conformed.skipped];
   const linked = await findLinkedPostIds(pageType, mapped.linkedNames, acfFields.university_name);
   skipped.push(...linked.notes);
   const pictures = await attachImages(mapped.images, { title, rememberedAttachments, acfSchema: schema, topLevel });
@@ -487,6 +490,63 @@ export async function publishDraftToWordPress({ pageType, title, acfFields, exis
     e.imageResults = pictures.results;
     throw e;
   }
+}
+
+// Which site pages go to: { host, staging }. Only an address that says so counts as staging - any
+// other is taken for the live site, the safer mistake to make on a publish button.
+export function wordpressSite() {
+  const host = config.wordpress.siteUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  // Never by its ending: degreebaba.dev could well be a live site.
+  return { host, staging: /(^|[.-])(staging|stage|stg|test|dev|sandbox|preview)[.-]/i.test(host) || /^(localhost|127\.)/i.test(host) };
+}
+
+// Where a new page will be. WordPress makes the address from the title when it's published; the part
+// before it is taken from pages of that type already on the site. null when those don't agree (or
+// there are none to go by): better no address than a wrong one.
+async function expectedAddress(slug, name) {
+  const samples = await wpRequest('GET', `${slug}?status=publish&per_page=5&_fields=link,slug`, { slug });
+  const bases = new Set((Array.isArray(samples) ? samples : []).map(p => {
+    const m = /^(.*\/)([^/]+)\/?$/.exec(String(p?.link || ''));
+    return m && m[2] === p.slug ? m[1] : null;
+  }));
+  const [base] = bases;
+  return bases.size === 1 && base ? `${base}${name}/` : null;
+}
+
+// What publishing this draft would do, asked before the Admin taps Publish. Reads only:
+//   { mode: 'new', url }       a page that isn't there yet (url: the expected address, or null)
+//   { mode: 'update', url, changes }  the page this draft made earlier; `changes`: the WordPress fields
+//                              that would be different ('title' included)
+//   { mode: 'taken', url, taken }  another page already has this address, not made from this draft:
+//                              { id, title, status }. Publishing would put a second page next to it.
+// `recreated`: the page made earlier is gone (deleted or in Trash), so publishing makes a new one.
+export async function checkBeforePublish({ pageType, title, acfFields, existingPostId }) {
+  assertWordpressConfigured();
+  const slug = postTypeSlug(pageType);
+  let earlier = null;
+  if (existingPostId) {
+    try {
+      earlier = await wpRequest('GET', `${slug}/${existingPostId}?context=edit&_fields=id,status,link,title,acf`, { slug });
+    } catch (e) {
+      if (e.code !== 'rest_post_invalid_id') throw e;
+    }
+  }
+  if (earlier?.status === 'publish') {
+    const { conformed } = await fieldsToSend(pageType, acfFields);
+    const live = earlier.acf && typeof earlier.acf === 'object' && !Array.isArray(earlier.acf) ? earlier.acf : {};
+    const changes = Object.keys(conformed.fields).filter(key => !sameOnPage(conformed.fields[key], live[key]));
+    if (!sameOnPage(title, earlier.title?.raw ?? earlier.title?.rendered)) changes.unshift('title');
+    return { mode: 'update', url: earlier.link || null, changes, recreated: false };
+  }
+
+  const recreated = !!existingPostId && (!earlier || earlier.status === 'trash');
+  const name = wordpressSlug(title);
+  const found = await wpRequest('GET', `${slug}?slug=${encodeURIComponent(name)}&status=publish,future,draft,pending,private&context=edit&_fields=id,link,status,title`, { slug });
+  const other = (Array.isArray(found) ? found : []).find(p => Number(p.id) !== Number(existingPostId));
+  if (other) {
+    return { mode: 'taken', url: other.link || null, taken: { id: other.id, title: htmlToText(other.title?.raw ?? other.title?.rendered), status: other.status }, recreated };
+  }
+  return { mode: 'new', url: await expectedAddress(slug, name), recreated };
 }
 
 // A Linked University / Linked Course value as WordPress returns it (an ID, a post object, or a list

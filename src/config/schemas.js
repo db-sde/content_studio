@@ -4,6 +4,7 @@ import {
   Briefcase, Star, MessageSquare
 } from 'lucide-react';
 import { universityIdOf, isUniversityUnmatched } from './universities.js';
+import { repairEntities } from './textEntities.js';
 
 export const PAGE_TYPES = {
   UNIVERSITY: 'university',
@@ -930,8 +931,9 @@ export function repairSyllabusIntro(paragraph, syllabusContent) {
 // content, matching what cleanRepeater exports.
 export const normalizeLoadedFormData = (formData, pageType) => {
   if (!formData) return formData;
-  let out = normalizeHeadingFields(formData);
   const schema = schemas[pageType];
+  // Drafts imported from the Micro App before its "&amp;" was decoded (textEntities.js).
+  let out = normalizeHeadingFields(repairEntities(formData, schema));
   if (!schema) return out;
   // Drafts imported from the Micro App before the intro was cut back (repairSyllabusIntro).
   if (out.syllabus_section_paragraph) {
@@ -973,9 +975,11 @@ export const isRichTextEmpty = (val) => {
 // include the fields an Admin added. An added field is left out while it's empty: it may point at a
 // WordPress field someone already filled in by hand on pages published earlier, and sending a blank
 // would wipe that on the next Re-publish.
-export const transformToACF = (state, pageType, schema = schemas[pageType]) => {
+export const transformToACF = (draftState, pageType, schema = schemas[pageType]) => {
   if (!schema) return {};
 
+  // A draft published without being opened since it was imported still has its text encoded.
+  const state = repairEntities(draftState, schema);
   const output = {};
 
   schema.sections.forEach(section => {
