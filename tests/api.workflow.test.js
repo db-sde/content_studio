@@ -94,8 +94,9 @@ test('a draft cannot be sent on while required fields are missing', async () => 
 });
 
 test('duplicate detection ignores case, punctuation and filler words; untitled drafts never match', async () => {
-  const a = await newDraft(A, { ...filled, spec_name: 'MCA in Cloud & DevOps', university_name: 'Jain University Online' });
-  const b = await newDraft(B, { ...filled, spec_name: 'Online MCA in cloud and devops', university_name: 'Jain University' });
+  const typed = { ...filled, university_id: null }; // universities given by name; they're matched to the list on saving
+  const a = await newDraft(A, { ...typed, spec_name: 'MCA in Cloud & DevOps', university_name: 'Jain University Online' });
+  const b = await newDraft(B, { ...typed, spec_name: 'Online MCA in cloud and devops', university_name: 'Jain University' });
   const blank1 = await newDraft(A);
   const blank2 = await newDraft(B);
   const rows = (await t.api(S, 'GET', '/api/drafts')).body.drafts;

@@ -143,11 +143,12 @@ export function toFormData(pageType, payload, relationshipHints = {}) {
 }
 
 // The hand-off note whoever picks the draft up sees on it.
-export function handOffRemark({ filename, flags = [], unmapped = [], hasDocument }) {
+export function handOffRemark({ filename, flags = [], unmapped = [], hasDocument, unmatchedUniversity }) {
   const lines = [`Imported from the document${filename ? ` "${filename}"` : ''} by the parser.`];
   lines.push(hasDocument
     ? 'Check every field against the attached document and fill what is missing before sending it on.'
     : 'The original document was not attached; check the fields against it and fill what is missing.');
+  if (unmatchedUniversity) lines.push('', `"${unmatchedUniversity}" isn't matched to a university in the list - pick the right one before sending this page on.`);
   const notes = flags.filter(f => f && f.message).slice(0, 15).map(f => `- ${f.field_key}: ${f.message}`);
   if (notes.length) lines.push('', 'The parser flagged:', ...notes);
   if (unmapped.length) lines.push('', `Not imported (no field here): ${unmapped.join(', ')}`);

@@ -117,7 +117,8 @@ const opts = (id, drafts = SAMPLE) => columnOptions(drafts, col(id)).map(o => `$
 const pick = (filters) => SAMPLE.filter(d => matchesOtherColumns(d, COLUMNS, { ...Object.fromEntries(COLUMNS.map(c => [c.id, ALL])), ...filters })).map(d => d.id);
 
 test('column filters: each column offers its values with counts, most common spelling first', () => {
-  assert.deepEqual(opts('university'), ['Amity University Online (2)', 'Jain University Online (2)', 'No university yet (1)']);
+  // None of these is matched to the shared list, so they go by name (see universities.test.js for those that are).
+  assert.deepEqual(opts('university'), ['Amity University Online (2)', 'Jain University Online (2)', 'No university yet (1)', 'Not matched to the list (4)']);
   assert.equal(universityKey('JAIN University  Online'), universityKey('jain university online'));
   assert.equal(universityKey('   '), NO_UNIVERSITY);
   assert.deepEqual(opts('pageType'), ['Course Page (1)', 'Specialization Page (3)', 'University Page (1)']);
@@ -142,7 +143,8 @@ test('column filters combine, and a sent-back draft matches both its stage and "
 test('a chosen option that matches nothing under the other filters keeps its name, with (0)', () => {
   const approvedOnly = SAMPLE.filter(d => d.status === 'approved');
   const shown = columnOptionsWithChoice(SAMPLE, approvedOnly, col('university'), universityKey('Jain University Online'));
-  assert.deepEqual(shown.map(o => `${o.label} (${o.count})`), ['Amity University Online (1)', 'Jain University Online (0)']);
+  // The approved page's university isn't matched to the shared list, so it also counts there.
+  assert.deepEqual(shown.map(o => `${o.label} (${o.count})`), ['Amity University Online (1)', 'Jain University Online (0)', 'Not matched to the list (1)']);
 });
 
 test('the program a title belongs to', () => {

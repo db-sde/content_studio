@@ -23,7 +23,8 @@ export function programOf(title) {
 const sameLocalDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 // `h` - helpers from the app: title(d), isUntitled(d), isDuplicate(d), isRepeated(d), ownerId(d),
-// ownerName(d), statusLabels, pageTypeLabel(type), now (a Date).
+// ownerName(d), statusLabels, pageTypeLabel(type), now (a Date); universityName(id), optional - the
+// shared list's name for a university.
 export function buildDraftColumns(h) {
   return [
     {
@@ -31,8 +32,12 @@ export function buildDraftColumns(h) {
       values: (d) => {
         // Blog posts and category pages aren't about one university.
         if (isSummaryPageType(d.page_type)) return [{ key: '__summary_pages', label: 'Blog & category pages', order: 2 }];
+        // One in the shared list is grouped by its id, however the draft spells it; a name nobody has
+        // matched to the list yet by its spelling, and all of those together under their own option.
         const name = String(d.university_name || '').trim();
-        return [name ? { key: universityKey(name), label: name } : { key: universityKey(''), label: 'No university yet', order: 1 }];
+        if (!name) return [{ key: universityKey(''), label: 'No university yet', order: 1 }];
+        if (d.university_id) return [{ key: `id:${d.university_id}`, label: h.universityName?.(d.university_id) || name }];
+        return [{ key: universityKey(name), label: name }, { key: '__unmatched', label: 'Not matched to the list', order: 3 }];
       },
       sort: 'label'
     },

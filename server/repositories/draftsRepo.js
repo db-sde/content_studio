@@ -35,6 +35,11 @@ export async function getDraftById(id) {
 // up inside a JS template literal, where an unrecognized backslash escape is silently dropped.
 const norm = (col) => `btrim(regexp_replace(regexp_replace(lower(coalesce(${col}, '')), '[[:<:]](online|university|univ|in|and|of|the)[[:>:]]', ' ', 'g'), '[^a-z0-9]+', ' ', 'g'))`;
 
+// The university half of a duplicate key: the draft's id in the shared university list, so "LPU
+// Online" and "Lovely Professional University" are one university, and the online and distance pages
+// of the same one are not. Only a draft nobody has matched to the list yet still goes by its name.
+const universityKey = `coalesce('#' || university_id, ${norm('university_name')})`;
+
 // Summary rows for the home screen's draft list — pulls just the display-name fields out of
 // form_data_json via a JSON cast + ->> rather than shipping the full payload for every row
 // (that's fetched per-draft on demand via getDraftById instead). Prioritized drafts (an Admin
@@ -48,7 +53,7 @@ const norm = (col) => `btrim(regexp_replace(regexp_replace(lower(coalesce(${col}
 //     joins - so the list can show which Intern a specialization belongs to without a second
 //     round-trip per row;
 //   - dup_rank / dup_total: duplicate detection. Two drafts are the same entry when they share
-//     page type + university + title - for blog / category pages, page type + SEO title (case, punctuation and filler words like "Online" ignored). dup_rank 1 is the earliest
+//     page type + university (by its id in the shared list) + title - for blog / category pages, page type + SEO title (case, punctuation and filler words like "Online" ignored). dup_rank 1 is the earliest
 //     ("original"), anything higher is a repeat; dup_total is how many drafts share that key.
 //     Both are NULL for a draft with no title yet - an unnamed draft can't be a duplicate of
 //     anything, and shouldn't make every other unnamed draft look like one.
@@ -68,6 +73,7 @@ export async function listDrafts() {
         id, page_type, status, allow_intern_ai_edit, created_by_user_id, prioritized_at, created_at, updated_at,
         wordpress_url, submitted_by_user_id, last_edited_by_user_id, assigned_to_user_id, source, source_filename,
         (form_data_json::json)->>'university_name' AS university_name,
+        substring((form_data_json::json)->>'university_id' from '^[0-9]{1,9}$') AS university_id,
         (form_data_json::json)->>'university_full_name' AS university_full_name,
         (form_data_json::json)->>'program_name' AS program_name,
         (form_data_json::json)->>'spec_name' AS spec_name,
@@ -80,11 +86,11 @@ export async function listDrafts() {
         base.*,
         CASE
           WHEN page_type = 'specialization' AND ${norm('spec_name')} <> '' THEN
-            page_type || '|' || ${norm('university_name')} || '|' || ${norm('spec_name')}
+            page_type || '|' || ${universityKey} || '|' || ${norm('spec_name')}
           WHEN page_type = 'course' AND ${norm('program_name')} <> '' THEN
-            page_type || '|' || ${norm('university_name')} || '|' || ${norm('program_name')}
+            page_type || '|' || ${universityKey} || '|' || ${norm('program_name')}
           WHEN page_type = 'university' AND ${norm('university_name')} <> '' THEN
-            page_type || '|' || ${norm('university_name')}
+            page_type || '|' || ${universityKey}
           WHEN page_type IN ('blog', 'category') AND ${norm('seo_title')} <> '' THEN
             page_type || '|' || ${norm('seo_title')}
           ELSE NULL
@@ -98,7 +104,7 @@ export async function listDrafts() {
       keyed.source, keyed.source_filename, keyed.has_source_document, keyed.seo_title,
       COALESCE(keyed.assigned_to_user_id, keyed.created_by_user_id) AS owner_user_id,
       owner.name AS owner_name,
-      keyed.university_name, keyed.university_full_name, keyed.program_name, keyed.spec_name,
+      keyed.university_name, keyed.university_id::int AS university_id, keyed.university_full_name, keyed.program_name, keyed.spec_name,
       creator.name AS created_by_name,
       editor.name AS last_edited_by_name,
       submitter.name AS submitted_by_name,

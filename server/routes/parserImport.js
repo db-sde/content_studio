@@ -9,6 +9,8 @@ import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { withTransaction } from '../db/pgPool.js';
 import { createNotification } from '../repositories/notificationsRepo.js';
+import { listUniversities } from '../repositories/universitiesRepo.js';
+import { UNIVERSITY_NAME_KEY, isUniversityUnmatched, linkUniversity } from '../../src/config/universities.js';
 import { PARSER_SOURCE, verifySignature, toFormData, handOffRemark } from '../integrations/parserImport.js';
 
 const PARSER_USER_EMAIL = 'document-parser@system.degreebaba';
@@ -57,7 +59,10 @@ export async function importParserDraft(req, res, next) {
     if (!users[0]) throw fail(500, 'The Document Parser account is missing (migration 013).');
     const parserUserId = users[0].id;
 
-    const { formData, unmapped } = toFormData(pageType, payload, relationshipHints || {});
+    const { formData: parsed, unmapped } = toFormData(pageType, payload, relationshipHints || {});
+    // A university name that clearly means one in the shared list is linked to it; any other is kept as
+    // the document had it, and the remark asks whoever picks the page up to choose.
+    const formData = linkUniversity({}, parsed, await listUniversities());
     const id = `draft_${Date.now()}${Math.floor(Math.random() * 1000)}`;
 
     await withTransaction(async (client) => {
@@ -76,7 +81,7 @@ export async function importParserDraft(req, res, next) {
     await createNotification({
       draftId: id,
       type: 'sent_to_interns',
-      message: handOffRemark({ filename: safeName, flags: Array.isArray(flags) ? flags : [], unmapped, hasDocument: !!docBytes }),
+      message: handOffRemark({ filename: safeName, flags: Array.isArray(flags) ? flags : [], unmapped, hasDocument: !!docBytes, unmatchedUniversity: isUniversityUnmatched(formData) ? formData[UNIVERSITY_NAME_KEY] : null }),
       createdByUserId: parserUserId,
       recipientRole: 'intern'
     });

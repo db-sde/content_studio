@@ -21,7 +21,8 @@ import {
   TextArea,
   RichText,
   RepeaterBuilder,
-  SearchableSelect
+  SearchableSelect,
+  UniversityPicker
 } from './components/FieldTypes';
 import { AiFieldToolbar } from './components/AiFieldToolbar';
 import { AssignInternMenu } from './components/AssignInternMenu';
@@ -34,7 +35,7 @@ import { runBulkInChunks } from './utils/bulkInChunks';
 import { FieldTags } from './components/FieldTags';
 import ImageField from './components/ImageField';
 import { FieldSettingsPanel } from './screens/FieldSettingsPanel';
-import { buildEffectiveSchemas, withCustomFields, aiFieldsOf, aiFactsOf, aiOutputFormatOf, fieldsOutOfInternReach } from './config/fieldSettings';
+import { buildEffectiveSchemas, withCustomFields, aiFieldsOf, aiFactsOf, aiOutputFormatOf, fieldsOutOfInternReach, findSchemaField } from './config/fieldSettings';
 import * as fieldSettingsClient from './services/fieldSettingsClient';
 import { RemarksPanel } from './components/RemarksPanel';
 import { ColumnFilter } from './components/ColumnFilter';
@@ -46,6 +47,9 @@ import { StyleReviewPanel } from './screens/StyleReviewPanel';
 import { ActivityPanel } from './screens/ActivityPanel';
 import { syncFieldRecord, getPricingEstimate, getGlobalCostSummary } from './services/aiClient';
 import { listDirectoryEntries } from './services/directoryClient';
+import { listUniversities } from './services/universitiesClient';
+import { UNIVERSITY_ID_KEY, UNIVERSITY_NAME_KEY, hasUniversity, universityIdOf, isUniversityUnmatched, findUniversity, universityFieldsFor } from './config/universities';
+import { UniversitiesPanel } from './screens/UniversitiesPanel';
 import { NOTIFICATION_TYPE_VERBS } from './utils/notificationFormat';
 import { useActivePolling, POLL_INTERVAL_MS, LIST_POLL_INTERVAL_MS, SLOW_POLL_INTERVAL_MS } from './utils/useActivePolling';
 import * as draftsClient from './services/draftsClient';
@@ -149,14 +153,14 @@ const STATUS_COLUMN_KEYS = [...ALL_DRAFT_STATUSES, 'sent_back'];
 
 const DRAFT_FILTER_LABELS = { all: 'All', ...DRAFT_STATUS_LABELS, sent_back: 'Sent Back', duplicates: 'Duplicates' };
 
-// Groups a section's fields into alternating "grid" runs (consecutive short TEXT_INPUT fields,
+// Groups a section's fields into alternating "grid" runs (consecutive short single-line fields,
 // packed 2-3 per row) and "single" full-width fields (textarea/rich text/repeater) — pure
 // presentation, doesn't touch the schema or field order.
 const groupFieldsForLayout = (fields) => {
   const groups = [];
   let run = [];
   fields.forEach(field => {
-    if (field.type === 'TEXT_INPUT') {
+    if (field.type === 'TEXT_INPUT' || field.type === 'UNIVERSITY') {
       run.push(field);
     } else {
       if (run.length) { groups.push({ type: 'grid', fields: run }); run = []; }
@@ -304,6 +308,7 @@ function ContentStudioApp() {
   const [showStyleReview, setShowStyleReview] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showFieldSettings, setShowFieldSettings] = useState(false);
+  const [showUniversities, setShowUniversities] = useState(false);
   // The Admin's Field Settings (shown / mandatory / AI-generated / who fills each field) and where
   // each field goes on WordPress. Every form, check and AI call reads effectiveSchemas - the
   // built-in schemas with those settings applied (see config/fieldSettings.js); the server applies
@@ -370,6 +375,10 @@ function ContentStudioApp() {
   const [costSummary, setCostSummary] = useState(null);
   // Option lists for SEARCHABLE_SELECT fields, keyed by directoryPageType ('university'/'course').
   const [directoryOptions, setDirectoryOptions] = useState({});
+  // The shared university list (config/universities.js), read again whenever a page is opened so one
+  // an Admin has just added is there to pick.
+  const [universities, setUniversities] = useState([]);
+  const [universitiesFailed, setUniversitiesFailed] = useState(false);
   const [showJsonEditMode, setShowJsonEditMode] = useState(false);
   const [jsonEditText, setJsonEditText] = useState('');
   const [jsonEditError, setJsonEditError] = useState(null);
@@ -660,6 +669,8 @@ function ContentStudioApp() {
     if (!query) return true;
     const haystack = [
       draft.university_name, draft.university_full_name, getDraftListTitle(draft),
+      // Its other names too, so "LPU" finds the pages of Lovely Professional University.
+      ...(findUniversity(universities, draft.university_id)?.aliases || []),
       ownerNameOf(draft), draft.created_by_name, draft.submitted_by_name, draft.last_edited_by_name,
       DRAFT_STATUS_LABELS[draft.status], SCHEMA_DETAILS[draft.page_type]?.title
     ].filter(Boolean).join(' ').toLowerCase();
@@ -729,6 +740,14 @@ function ContentStudioApp() {
     getPricingEstimate(activePageType)
       .then(data => { if (!cancelled) setPricingEstimate(data); })
       .catch(() => {});
+    return () => { cancelled = true; };
+  }, [activePageType]);
+
+  useEffect(() => {
+    let cancelled = false;
+    listUniversities()
+      .then(list => { if (!cancelled) { setUniversities(list); setUniversitiesFailed(false); } })
+      .catch(e => { console.error('Error loading the university list', e); if (!cancelled) setUniversitiesFailed(true); });
     return () => { cancelled = true; };
   }, [activePageType]);
 
@@ -847,18 +866,28 @@ function ContentStudioApp() {
     }
 
     setSaveIndicator('saving');
-    const snapshot = JSON.stringify(formDataRef.current);
+    const sent = formDataRef.current;
+    const snapshot = JSON.stringify(sent);
 
     try {
       // Reads through the ref rather than the closed-over formData — the autosave interval below
       // is set up once per draft (not recreated on every keystroke), so its callback is running
       // whichever closure of this function existed at that point; formDataRef.current is always
       // current regardless of which render created that closure.
-      const { skippedKeys } = await draftsClient.saveDraft(activeDraftId, formDataRef.current);
+      const { draft: saved, skippedKeys } = await draftsClient.saveDraft(activeDraftId, sent);
       // Should be empty in normal use (locked inputs are disabled client-side) — if the server
       // ever silently drops a locked field's change, it's worth knowing about during development.
       if (skippedKeys?.length) console.warn('[saveDraftToStorage] server skipped locked field(s):', skippedKeys);
       lastSavedSnapshotRef.current = snapshot;
+      // The server matches the university to the shared list as it saves (an older draft's name, say):
+      // take over what it settled on, unless the university was changed here in the meantime.
+      const universityOf = (data) => ({ [UNIVERSITY_ID_KEY]: universityIdOf(data), [UNIVERSITY_NAME_KEY]: data?.[UNIVERSITY_NAME_KEY] || '' });
+      const sameUniversity = (a, b) => JSON.stringify(universityOf(a)) === JSON.stringify(universityOf(b));
+      if (hasUniversity(activePageType) && saved?.form_data && !sameUniversity(saved.form_data, sent) && sameUniversity(formDataRef.current, sent)) {
+        const fields = universityOf(saved.form_data);
+        dispatch({ type: ACTIONS.BULK_UPDATE_FIELDS, payload: { fields } });
+        lastSavedSnapshotRef.current = JSON.stringify({ ...sent, ...fields });
+      }
       setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       setSaveIndicator('saved');
       // The list refreshes itself every poll - only a manual save needs it right now (an autosave
@@ -1379,6 +1408,19 @@ function ContentStudioApp() {
     });
   };
 
+  // The page's university was picked from the list (null: cleared). On a University page the list also
+  // has the full name - it goes in and out with the pick, unless someone wrote their own.
+  const handleUniversityPick = (university) => {
+    const fields = { [UNIVERSITY_ID_KEY]: university?.id ?? null, [UNIVERSITY_NAME_KEY]: university?.shortName ?? '' };
+    const fullNameField = activePageType === PAGE_TYPES.UNIVERSITY && findSchemaField(effectiveSchemas[activePageType], 'university_full_name');
+    if (fullNameField && canEditField(fullNameField, { role: currentUser.role, draftStatus, allowInternAiEdit, isDraftOwner, fromDocument })) {
+      const current = String(formData.university_full_name || '').trim();
+      const previous = findUniversity(universities, formData[UNIVERSITY_ID_KEY]);
+      if (!current || current === previous?.officialName) fields.university_full_name = university?.officialName ?? '';
+    }
+    dispatch({ type: ACTIONS.BULK_UPDATE_FIELDS, payload: { fields } });
+  };
+
   // A blog / category summary was written from an uploaded document: open its draft in the editor.
   const handleSummaryCreated = async (result) => {
     setShowSummaryUpload(false);
@@ -1537,6 +1579,15 @@ function ContentStudioApp() {
         return;
       }
 
+      // A pasted university name counts once it's matched to the shared list; one that isn't stays
+      // visible in the field, which asks for a pick.
+      if (field.type === 'UNIVERSITY') {
+        const fields = universityFieldsFor(rawValue, universities);
+        dispatch({ type: ACTIONS.BULK_UPDATE_FIELDS, payload: { fields } });
+        matchedLabels.push(fields[UNIVERSITY_ID_KEY] ? field.label : `${field.label} (not matched to the list - pick it)`);
+        return;
+      }
+
       const value = field.type === 'RICH_TEXT'
         ? `<p>${rawValue.split(/\n+/).map(s => s.trim()).filter(Boolean).join('</p><p>')}</p>`
         : rawValue;
@@ -1611,6 +1662,11 @@ function ContentStudioApp() {
         skipped.push(field.label);
       }
     });
+
+    // The JSON has the university's name but not its id, so a changed name is matched to the list again.
+    if (UNIVERSITY_NAME_KEY in allowed && allowed[UNIVERSITY_NAME_KEY] !== (formData[UNIVERSITY_NAME_KEY] || '')) {
+      Object.assign(allowed, universityFieldsFor(allowed[UNIVERSITY_NAME_KEY], universities));
+    }
 
     dispatch({ type: ACTIONS.BULK_UPDATE_FIELDS, payload: { fields: allowed } });
     setJsonEditError(null);
@@ -1813,6 +1869,15 @@ function ContentStudioApp() {
               {currentUser?.role === 'admin' && (
                 <button
                   type="button"
+                  onClick={() => { setShowUniversities(true); setShowUserMenu(false); }}
+                  className="w-full text-left px-3.5 py-2 text-navy hover:bg-off transition-colors"
+                >
+                  Universities
+                </button>
+              )}
+              {currentUser?.role === 'admin' && (
+                <button
+                  type="button"
                   onClick={() => { setShowChatbotPanel(true); setShowUserMenu(false); }}
                   className="w-full text-left px-3.5 py-2 text-navy hover:bg-off transition-colors"
                 >
@@ -1862,6 +1927,9 @@ function ContentStudioApp() {
             onWordpressRefresh={refreshWordpressTargets}
             onClose={() => setShowFieldSettings(false)}
           />
+        )}
+        {showUniversities && currentUser?.role === 'admin' && (
+          <UniversitiesPanel universities={universities} onChange={setUniversities} onClose={() => setShowUniversities(false)} />
         )}
         {showSummaryUpload && (
           <SummaryUploadPanel
@@ -2139,7 +2207,8 @@ function ContentStudioApp() {
                   const columns = buildDraftColumns({
                     title: getDraftListTitle, isUntitled: isUntitledDraft, isDuplicate: isDuplicateDraft, isRepeated: isRepeatedDraft,
                     ownerId: ownerIdOf, ownerName: ownerNameOf, statusLabels: DRAFT_STATUS_LABELS,
-                    pageTypeLabel: (type) => SCHEMA_DETAILS[type]?.title || type, now: new Date()
+                    pageTypeLabel: (type) => SCHEMA_DETAILS[type]?.title || type, now: new Date(),
+                    universityName: (id) => findUniversity(universities, id)?.shortName
                   });
                   // The Status column's dropdown and the status buttons are one filter; the buttons
                   // also offer "Duplicates", which the Status column doesn't.
@@ -2405,6 +2474,11 @@ function ContentStudioApp() {
                                 {needsMyAttention(draft) && <Flame className="w-3.5 h-3.5 text-orange shrink-0" title="Bounced back — needs attention" />}
                                 {draft.university_name}
                               </span>
+                              {hasUniversity(draft.page_type) && isUniversityUnmatched(draft) && (
+                                <span className="block text-[10px] font-semibold text-orange mt-0.5" title="This name isn't matched to the university list yet - open the page and pick the right one">
+                                  Not matched to the list
+                                </span>
+                              )}
                             </td>
                             <td className="py-4 px-4">
                               <span className="inline-block bg-navy-soft text-[10px] font-bold uppercase tracking-wider text-navy px-2 py-0.5 rounded-full">
@@ -3096,6 +3170,24 @@ function ContentStudioApp() {
                           value={value}
                           onChange={(val) => handleFieldChange(key, val)}
                           error={isInvalid ? `${field.label} is required` : null}
+                          disabled={locked}
+                          labelSuffix={lockReason}
+                        />
+                      )}
+
+                      {field.type === 'UNIVERSITY' && (
+                        <UniversityPicker
+                          label={field.label}
+                          fieldKey={key}
+                          pasteFieldNames={pasteFieldNames}
+                          placeholder={field.placeholder}
+                          required={field.required}
+                          value={value}
+                          universityId={universityIdOf(formData)}
+                          universities={universities}
+                          loadFailed={universitiesFailed}
+                          onPick={handleUniversityPick}
+                          error={isInvalid ? (value ? `Pick the ${field.label} from the list` : `${field.label} is required`) : null}
                           disabled={locked}
                           labelSuffix={lockReason}
                         />

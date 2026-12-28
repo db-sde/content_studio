@@ -13,6 +13,7 @@ import { fieldSettingsRouter } from './routes/fieldSettings.js';
 import { imagePipelineRouter } from './routes/imagePipeline.js';
 import { chatbotRouter } from './routes/chatbot.js';
 import { wordpressRouter } from './routes/wordpress.js';
+import { universitiesRouter } from './routes/universities.js';
 import { importParserDraft } from './routes/parserImport.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
@@ -60,6 +61,7 @@ export function createApp() {
   app.use('/api/image-pipeline', ...authed, imagePipelineRouter);
   app.use('/api/chatbot', ...authed, chatbotRouter);
   app.use('/api/wordpress', ...authed, wordpressRouter);
+  app.use('/api/universities', ...authed, universitiesRouter);
 
   app.use(errorHandler);
 
