@@ -86,25 +86,30 @@ function otherUniversityInTitle(title, university, universities) {
 const FILLER = new Set(['online', 'distance', 'learning', 'program', 'programme', 'course', 'page', 'from', 'in', 'at', 'the', 'and', 'university']);
 const withoutFiller = (words) => words.filter(word => word && !FILLER.has(word)).join(' ');
 
+// A title's or question's words, with the names people shorten written the way the program list has them.
+const wordsOf = (text) => looseKey(text)
+  .replace(/\bemba\b/g, 'executive mba')
+  .replace(/\bone year (?=mba\b)/g, 'executive ')
+  .replace(/\bm sc\b/g, 'msc')
+  .split(' ');
+
+const crossOut = (words, spans) => { for (const { at, end } of spans) words.fill('', at, end); };
+
 // The university and program a title names, each null when it isn't exactly one. `exact` is false when
 // the title has words left over that aren't one of the program's specializations.
 export function readTitle(title, { universities, programs }) {
   const mode = /\bdistance\b/.test(universityNameKey(title)) ? 'distance' : 'online';
-  const words = looseKey(title)
-    .replace(/\bemba\b/g, 'executive mba')
-    .replace(/\bone year (?=mba\b)/g, 'executive ')
-    .replace(/\bm sc\b/g, 'msc')
-    .split(' ');
+  const words = wordsOf(title);
   const spans = universitiesNamedIn(words, universities).filter(s => teaches(s.item, mode));
   const university = new Set(spans.map(s => s.item.id)).size === 1 ? spans[0].item : null;
   if (!university) return { university: null, program: null, exact: false };
 
-  for (const { at, end } of spans) words.fill('', at, end);
+  crossOut(words, spans);
   const own = programs.filter(p => p.universityId === university.id && p.mode === mode && p.status === 'active');
   const programSpans = namedIn(words, own, p => [universityNameKey(p.program)]);
   if (new Set(programSpans.map(s => s.item.program)).size !== 1) return { university, program: null, exact: false };
 
-  for (const { at, end } of programSpans) words.fill('', at, end);
+  crossOut(words, programSpans);
   const same = own.filter(p => p.program === programSpans[0].item.program);
   const rest = withoutFiller(words);
   const matches = same.filter(p => withoutFiller(looseKey(p.specialization).split(' ')) === rest);
@@ -156,4 +161,34 @@ export function labelDocument({ title, row = null, folderType = null }, { univer
   const program = programFor(university.id, course, specialization, programs);
   if (!program) return problem(`"${row.course}${specialization ? ` in ${specialization}` : ''}" isn't in ${university.shortName}'s program list.`, university);
   return { ...label, universityId: university.id, programId: program.id };
+}
+
+// What a search question is about: "NMIMS online MBA in finance fees" -> NMIMS Online, its MBA in Finance,
+// and "finance fees" as the words to look for. Unlike a title, a question may name several universities,
+// and one that doesn't say online or distance means both.
+//   programIds: exactly what was asked for; relatedProgramIds: the course a specialization belongs to, or
+//   the specializations of a course. Both are empty when the question names no university.
+export function readQuestion(question, { universities, programs }) {
+  const text = question.replace(/['’]s\b/gi, ''); // "NMIMS's fees"
+  const key = universityNameKey(text);
+  const mode = /\bdistance\b/.test(key) ? 'distance' : /\bonline\b/.test(key) ? 'online' : null;
+  const words = wordsOf(text);
+
+  const named = universitiesNamedIn(words, universities);
+  const inMode = named.filter(s => !mode || teaches(s.item, mode));
+  const spans = inMode.length ? inMode : named;
+  const universityIds = [...new Set(spans.map(s => s.item.id))];
+  crossOut(words, spans);
+
+  const own = programs.filter(p => p.status === 'active' && universityIds.includes(p.universityId) && (!mode || p.mode === mode));
+  const programSpans = namedIn(words, own, p => [universityNameKey(p.program)]);
+  const programNames = new Set(programSpans.map(s => s.item.program));
+  crossOut(words, programSpans);
+  const wanted = own.filter(p => programNames.has(p.program));
+  const topic = withoutFiller(words);
+
+  const specializations = new Set(namedIn(words, wanted.filter(p => p.specialization), p => [looseKey(p.specialization)]).map(s => s.item.id));
+  const asked = wanted.filter(p => (specializations.size ? specializations.has(p.id) : !p.specialization));
+  const related = wanted.filter(p => (specializations.size ? !p.specialization : p.specialization));
+  return { universityIds, programIds: asked.map(p => p.id), relatedProgramIds: related.map(p => p.id), topic };
 }

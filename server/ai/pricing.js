@@ -14,6 +14,8 @@ const RATES = {
   'claude-haiku-4-5': { inputPerMillion: 1.00, outputPerMillion: 5.00, cacheWritePerMillion: 1.25, cacheReadPerMillion: 0.10 },
   'gpt-4o': { inputPerMillion: 2.50, outputPerMillion: 10.00, cacheWritePerMillion: 2.50, cacheReadPerMillion: 1.25 },
   'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.60, cacheWritePerMillion: 0.15, cacheReadPerMillion: 0.075 },
+  // The knowledge base's search (server/kb/): only what goes in is charged. Price checked 2026-12-28.
+  'gemini-embedding-001': { inputPerMillion: 0.15, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   // Not a model: the free deterministic checks in ai/seoChecks.js (SEO title/meta rules, empty
   // output), logged alongside real evaluations so every generation still has one.
   'rules': { inputPerMillion: 0, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 }

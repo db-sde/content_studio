@@ -4,6 +4,7 @@
 // folders and the sheet shared with it, and it asks Google for read-only permission: nothing here can
 // change, share or delete a document.
 import { config } from '../config.js';
+import { withRetries } from '../utils/retry.js';
 
 // Reading files; this also covers reading the content sheet.
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
@@ -22,8 +23,6 @@ export class GoogleError extends Error {
     this.kind = kind;
   }
 }
-
-const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 // A sign-in that never answers must not hold everything up.
 function withDeadline(promise, ms) {
@@ -52,10 +51,11 @@ async function signIn() {
   }
 }
 
-let retryDelaysMs = [1000, 4000, 15000];
+const RETRY_DELAYS_MS = [1000, 4000, 15000];
+let retryDelaysMs = RETRY_DELAYS_MS;
 export function __setGoogleForTests({ token, retryDelays } = {}) {
   accessToken = token || googleAccessToken;
-  retryDelaysMs = retryDelays || [1000, 4000, 15000];
+  retryDelaysMs = retryDelays || RETRY_DELAYS_MS;
 }
 
 async function explain(res) {
@@ -76,20 +76,18 @@ async function explain(res) {
 }
 
 // One read. When Google is busy or can't be reached it's tried again, waiting longer each time.
-async function get(url, read) {
-  for (let attempt = 0; ; attempt++) {
+function get(url, read) {
+  return withRetries(async () => {
     const token = await signIn();
-    let failure;
+    let res;
     try {
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(config.limits.googleTimeoutMs) });
+      res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(config.limits.googleTimeoutMs) });
       if (res.ok) return await read(res);
-      failure = await explain(res);
     } catch (e) {
-      failure = new GoogleError(e.name === 'TimeoutError' ? 'Google didn\'t answer in time.' : `Google couldn't be reached (${e.message}).`, 'unavailable');
+      throw new GoogleError(e.name === 'TimeoutError' ? 'Google didn\'t answer in time.' : `Google couldn't be reached (${e.message}).`, 'unavailable');
     }
-    if (failure.kind !== 'unavailable' || attempt >= retryDelaysMs.length) throw failure;
-    await sleep(retryDelaysMs[attempt]);
-  }
+    throw await explain(res);
+  }, { delaysMs: retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
 }
 
 const drive = (path, params) => `${config.google.driveUrl}/${path}?${new URLSearchParams(params)}`;

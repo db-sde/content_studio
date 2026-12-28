@@ -6,66 +6,14 @@ import './helpers/env.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import express from 'express';
 import { startTestApp } from './helpers/testApp.js';
+import { startGoogle, HEADINGS } from './helpers/googleStub.js';
 import { config } from '../server/config.js';
-import { DOC, FOLDER, SHORTCUT, WORD_FILES, __setGoogleForTests } from '../server/integrations/googleDrive.js';
+import { FOLDER, SHORTCUT, WORD_FILES, __setGoogleForTests } from '../server/integrations/googleDrive.js';
 import { listUniversities, listAllPrograms } from '../server/repositories/universitiesRepo.js';
 import { labelDocument, readCourse } from '../server/kb/tagging.js';
 import { cleanMarkdown } from '../server/kb/sections.js';
 import { syncDocumentList, readDocument, readMap, knowledgeBaseConfigured } from '../server/kb/documents.js';
-
-const TOKEN = 'test-google-token';
-const HEADINGS = ['No.', 'University / Scope', 'Course', 'Specialization', 'Page Type', 'Exact Page Name', 'Source Folder', 'Google Doc Link', 'File ID'];
-
-// Google as the app sees it: files with a parent folder, one sheet, and ways to make it misbehave.
-async function startGoogle() {
-  const google = { files: new Map(), locked: new Set(), sheet: [], calls: [], failures: [], pageSize: 1000 };
-  const app = express();
-  const notFound = (res) => res.status(404).json({ error: { code: 404, message: 'File not found', errors: [{ reason: 'notFound' }] } });
-  const visible = (id) => google.files.has(id) && !google.locked.has(id);
-  const asFile = ({ id, name, mimeType, modifiedTime, trashed = false, target }) => ({
-    id, name, mimeType, modifiedTime, trashed, ...(target ? { shortcutDetails: { targetId: target, targetMimeType: google.files.get(target).mimeType } } : {})
-  });
-  app.use((req, res, next) => {
-    google.calls.push(req.path);
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return res.status(401).json({ error: { code: 401, message: 'Invalid Credentials' } });
-    const failure = google.failures.shift();
-    return failure ? res.status(failure.status).json({ error: { code: failure.status, message: 'No', errors: [{ reason: failure.reason }] } }) : next();
-  });
-  app.get('/drive/files', (req, res) => {
-    const parent = /^'([^']+)' in parents and trashed = false$/.exec(req.query.q)[1];
-    // Google shows an empty folder, not an error, when it won't show the folder.
-    const inside = visible(parent) ? [...google.files.values()].filter(f => f.parent === parent && !f.trashed) : [];
-    const from = Number(req.query.pageToken || 0);
-    const to = from + google.pageSize;
-    res.json({ files: inside.slice(from, to).map(asFile), ...(to < inside.length ? { nextPageToken: String(to) } : {}) });
-  });
-  app.get('/drive/files/:id', (req, res) => (visible(req.params.id) ? res.json(asFile(google.files.get(req.params.id))) : notFound(res)));
-  app.get('/drive/files/:id/export', (req, res) => {
-    if (!visible(req.params.id)) return notFound(res);
-    assert.equal(req.query.mimeType, 'text/markdown');
-    return res.type('text/markdown').send(google.files.get(req.params.id).text || '');
-  });
-  app.get('/sheets/spreadsheets/:id/values/:range', (req, res) => {
-    assert.equal(req.params.range, "'University Course Map'!A:Z");
-    res.json({ range: req.params.range, values: google.sheet });
-  });
-  const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const url = `http://127.0.0.1:${server.address().port}`;
-  config.google.driveUrl = `${url}/drive`;
-  config.google.sheetsUrl = `${url}/sheets`;
-
-  google.add = (id, { name = id, parent = null, mimeType = DOC, modifiedTime = '2026-12-01T10:00:00.000Z', ...rest } = {}) =>
-    google.files.set(id, { id, name, parent, mimeType, modifiedTime, ...rest });
-  // A row of the content sheet, and the document it links to.
-  google.addPage = (id, { scope, course, specialization = 'Not applicable (course page)', pageType = 'Course Page', title, parent }) => {
-    google.sheet.push([String(google.sheet.length), scope, course, specialization, pageType, title, 'General', `https://docs.google.com/document/d/${id}/edit`, id]);
-    google.add(id, { name: title, parent });
-  };
-  google.close = () => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); };
-  return google;
-}
 
 let t, google, lists;
 before(async () => {
@@ -77,13 +25,7 @@ after(async () => { await google.close(); await t.close(); });
 
 beforeEach(async () => {
   await t.query('DELETE FROM kb_pages');
-  __setGoogleForTests({ token: async () => TOKEN, retryDelays: [1, 1] });
-  config.knowledgeBase.sheetId = 'sheet-1';
-  config.knowledgeBase.folders = [{ pageType: 'course', id: 'courses' }, { pageType: 'specialization', id: 'specializations' }, { pageType: 'blog', id: 'blogs' }];
-  Object.assign(google, { calls: [], failures: [], pageSize: 1000, sheet: [HEADINGS] });
-  google.files.clear();
-  google.locked.clear();
-  for (const id of ['courses', 'specializations', 'blogs']) google.add(id, { mimeType: FOLDER });
+  google.reset();
   google.addPage('nmims-mba', { scope: 'NMIMS', course: 'Online MBA', title: 'NMIMS Online MBA program', parent: 'courses' });
 });
 
@@ -202,6 +144,13 @@ test('only new, edited or relabelled documents are read again', async () => {
   assert.deepEqual([saved['blog-1'].status, saved['blog-1'].attempts, saved['blog-1'].content_hash], ['pending', 0, 'abc']);
   assert.equal(saved['nmims-mba'].status, 'indexed');
 
+  // A new name counts too: the title is part of what's searched.
+  await t.query("UPDATE kb_pages SET status = 'indexed'");
+  google.files.get('blog-1').name = 'A better blog';
+  await syncDocumentList();
+  saved = await pages();
+  assert.deepEqual([saved['blog-1'].title, saved['blog-1'].status, saved['nmims-mba'].status], ['A better blog', 'pending', 'indexed']);
+
   // The sheet is corrected: the facts have to be found again for the other program.
   google.sheet[1][2] = 'Online BBA';
   await syncDocumentList();
@@ -282,7 +231,10 @@ test('a content sheet that isn\'t as expected changes nothing', async () => {
   assert.deepEqual(row, { scope: 'NMIMS', course: 'Online MBA', specialization: '', pageType: 'Course Page', title: 'A page', fileId: 'abc-123_X' });
 });
 
-test('it is off until it has a sheet and folders, and a mistake in the folders is named', async () => {
+test('it is off until it has a sheet, folders and a Gemini key, and a mistake in the folders is named', async () => {
+  config.gemini.apiKey = '';
+  await assert.rejects(syncDocumentList(), /knowledge base is off/);
+  config.gemini.apiKey = 'test-gemini-key';
   config.knowledgeBase.folders = [{ pageType: 'blogs', id: 'x' }];
   await assert.rejects(syncDocumentList(), /KB_FOLDERS has "blogs:x"/);
   config.knowledgeBase.folders = [];
@@ -299,13 +251,10 @@ test('a document is read as clean text with its headings, lists and tables', asy
     'The fee is Rs 1,79,000 \\- payable in 4 parts\\. See fee\\_details. Ranked \\#45 and \\#46\\.', '', '', '',
     '## 1\\. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading', '', '# ', picture
   ].join('\r\n');
-  const { text, hash } = await readDocument('nmims-mba');
-  assert.equal(text, [
+  assert.equal(await readDocument('nmims-mba'), [
     '# NMIMS Online MBA', '', 'The fee is Rs 1,79,000 - payable in 4 parts. See fee_details. Ranked #45 and #46.', '',
     '## 1. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading'
   ].join('\n'));
-  assert.match(hash, /^[0-9a-f]{64}$/);
-  assert.equal((await readDocument('nmims-mba')).hash, hash);
   assert.equal(cleanMarkdown(null), '');
 });
 
@@ -320,7 +269,7 @@ test('a document with nothing in it, too big or not shared says so', async () =>
 test('Google being busy is waited out; a refusal is not asked again', async () => {
   google.files.get('nmims-mba').text = 'Fees';
   google.failures = [{ status: 503 }, { status: 403, reason: 'userRateLimitExceeded' }];
-  assert.equal((await readDocument('nmims-mba')).text, 'Fees');
+  assert.equal(await readDocument('nmims-mba'), 'Fees');
   assert.equal(google.calls.length, 3);
 
   google.calls = [];

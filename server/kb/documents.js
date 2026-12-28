@@ -4,7 +4,6 @@
 // specialization and category page with its university and program. The content folders hold the
 // documents themselves, blogs and pages newer than the sheet included. Every document ends up in
 // kb_pages: to be read, or with the reason it can't be.
-import crypto from 'node:crypto';
 import { config } from '../config.js';
 import {
   GoogleError, DOC, FOLDER, SHORTCUT, WORD_FILES, getFile, listFolder, readSheet, exportMarkdown
@@ -22,10 +21,10 @@ const MAP_COLUMNS = {
   title: 'Exact Page Name', link: 'Google Doc Link', fileId: 'File ID'
 };
 
-export const knowledgeBaseConfigured = () => !!config.knowledgeBase.sheetId && config.knowledgeBase.folders.length > 0;
+export const knowledgeBaseConfigured = () => !!config.knowledgeBase.sheetId && config.knowledgeBase.folders.length > 0 && !!config.gemini.apiKey;
 
 function assertConfigured() {
-  if (!knowledgeBaseConfigured()) throw new Error('The knowledge base is off - set KB_SHEET_ID and KB_FOLDERS on the server.');
+  if (!knowledgeBaseConfigured()) throw new Error('The knowledge base is off - set KB_SHEET_ID, KB_FOLDERS and GEMINI_API_KEY on the server.');
   for (const { pageType, id } of config.knowledgeBase.folders) {
     if (!id || !KB_PAGE_TYPES.includes(pageType)) throw new Error(`KB_FOLDERS has "${pageType}:${id}" - each part must be a page type (${KB_PAGE_TYPES.join(', ')}), a colon and a folder ID.`);
   }
@@ -178,9 +177,9 @@ export async function syncDocumentList() {
   };
 }
 
-// One document's text, and its fingerprint: the same text has the same one.
+// One document's text.
 export async function readDocument(fileId) {
   const text = cleanMarkdown(await exportMarkdown(fileId));
   if (!/[\p{L}\p{N}]/u.test(text)) throw new GoogleError('The doc is empty.', 'empty');
-  return { text, hash: crypto.createHash('sha256').update(text).digest('hex') };
+  return text;
 }

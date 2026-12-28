@@ -60,8 +60,8 @@ export const config = {
   },
 
   // The knowledge base (server/kb/): the team's Google Docs, read with a Google service account that can
-  // only view them. Off unless both are set. Who it signs in as isn't set here: Google's library finds
-  // that through GOOGLE_APPLICATION_CREDENTIALS, which Render fills in.
+  // only view them. Off unless these two and the Gemini key are set. Who it signs in as isn't set here:
+  // Google's library finds that through GOOGLE_APPLICATION_CREDENTIALS, which Render fills in.
   knowledgeBase: {
     // The content sheet, whose "University Course Map" tab says what each document is.
     sheetId: (process.env.KB_SHEET_ID || '').trim(),
@@ -71,6 +71,11 @@ export const config = {
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',
     sheetsUrl: 'https://sheets.googleapis.com/v4'
+  },
+  // Makes the knowledge base's sections searchable by meaning (server/integrations/geminiEmbeddings.js).
+  gemini: {
+    apiKey: (process.env.GEMINI_API_KEY || '').trim(),
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta'
   },
 
   wordpress: {
@@ -99,6 +104,9 @@ export const config = {
     // Total Claude + GPT spend allowed per UTC day across the whole app (from generation_logs +
     // evaluation_logs). New AI requests are refused with a clear message once reached. <= 0 = no cap.
     aiDailyBudgetUsd: numberFromEnv('AI_DAILY_BUDGET_USD', 15),
+    // The knowledge base's own limit per UTC day (from kb_usage), so that reading documents can't use up
+    // the writers' budget. Once reached, reading carries on the next day. <= 0 = no cap.
+    kbDailyBudgetUsd: numberFromEnv('KB_DAILY_BUDGET_USD', 5),
     // Image generation/regeneration requests per user per hour (each one is a paid FLUX + Claude
     // call in image_pipeline/, and a blog page is 4 images).
     imageGenerationsPerHour: numberFromEnv('IMAGE_GENERATIONS_PER_HOUR', 30),
@@ -120,6 +128,7 @@ export const config = {
     chatbotTimeoutMs: numberFromEnv('CHATBOT_TIMEOUT_MS', 60000),
     // Google Drive and Sheets: turning a long document into text takes Google a while.
     googleTimeoutMs: numberFromEnv('GOOGLE_TIMEOUT_MS', 60000),
+    geminiTimeoutMs: numberFromEnv('GEMINI_TIMEOUT_MS', 60000),
     // Hero / Certificate images: the largest file a writer may upload (and the largest one publishing
     // will fetch back from Cloudinary), and how long a Cloudinary upload or download may take.
     imageUploadMaxBytes: numberFromEnv('IMAGE_UPLOAD_MAX_BYTES', 10 * 1024 * 1024),
