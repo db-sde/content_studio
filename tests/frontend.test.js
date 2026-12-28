@@ -9,6 +9,7 @@ import { canEditField, getLockReason } from '../src/utils/permissions.js';
 import { isUserActive, IDLE_AFTER_MS, POLL_INTERVAL_MS, LIST_POLL_INTERVAL_MS, SLOW_POLL_INTERVAL_MS } from '../src/utils/useActivePolling.js';
 import { NOTIFICATION_TYPE_VERBS } from '../src/utils/notificationFormat.js';
 import { universityKey, NO_UNIVERSITY } from '../src/utils/universityFilter.js';
+import { groupFacts } from '../src/utils/knowledgeBaseFacts.js';
 import { ALL, buildDraftColumns, matchesOtherColumns, columnOptions, columnOptionsWithChoice, programOf } from '../src/utils/draftColumnFilters.js';
 
 test('headings: first letter of every word capitalised, acronyms and apostrophes untouched', () => {
@@ -212,4 +213,23 @@ test('course and specialization section paragraphs: on the form, optional, typed
     const errors = validateState({}, pageType).errors.join(' ');
     for (const key of keys) assert.ok(!errors.includes(fields[key].label), `${pageType}: an empty ${key} never blocks a draft`);
   }
+});
+
+test('Knowledge base: facts are named in plain words, and pages that disagree are one row', () => {
+  const fact = { university: 'Amity University Online', mode: 'online', program: 'MBA', specialization: null, type: 'fee', unit: 'total', status: 'matches' };
+  const rows = groupFacts([
+    { ...fact, id: 1, status: 'conflict' }, { ...fact, id: 2, status: 'conflict', specialization: 'Finance' }, { ...fact, id: 3, status: 'no_source' },
+    { ...fact, id: 4, university: 'NMIMS', specialization: 'Finance', type: 'duration', unit: '' },
+    { ...fact, id: 5, university: 'NMIMS', mode: 'distance', type: 'eligibility', unit: '' },
+    { ...fact, id: 6, university: 'NMIMS', mode: null, program: null, type: 'naac', unit: '' },
+    { ...fact, id: 7, university: 'NMIMS', mode: null, program: null, type: 'nirf', unit: 'management' }
+  ]);
+  assert.deepEqual(rows.map(r => [r.name, r.status, r.facts.map(f => f.id)]), [
+    ['Amity University Online MBA total fee', 'conflict', [1, 2]],
+    ['Amity University Online MBA total fee', 'no_source', [3]],
+    ['NMIMS Online MBA in Finance duration', 'matches', [4]],
+    ['NMIMS Distance MBA eligibility', 'matches', [5]],
+    ['NMIMS NAAC grade', 'matches', [6]],
+    ['NMIMS NIRF rank (management)', 'matches', [7]]
+  ]);
 });

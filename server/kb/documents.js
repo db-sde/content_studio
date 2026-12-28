@@ -9,8 +9,9 @@ import {
   GoogleError, DOC, FOLDER, SHORTCUT, WORD_FILES, getFile, listFolder, readSheet, exportMarkdown
 } from '../integrations/googleDrive.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
-import { saveDrivePages, markPagesRemoved } from '../repositories/kbRepo.js';
+import { savePages, markPagesRemoved } from '../repositories/kbRepo.js';
 import { runWithConcurrencyLimit } from '../utils/concurrency.js';
+import { KnowledgeBaseError } from './errors.js';
 import { KB_PAGE_TYPES, labelDocument } from './tagging.js';
 import { cleanMarkdown } from './sections.js';
 
@@ -24,9 +25,9 @@ const MAP_COLUMNS = {
 export const knowledgeBaseConfigured = () => !!config.knowledgeBase.sheetId && config.knowledgeBase.folders.length > 0 && !!config.gemini.apiKey;
 
 function assertConfigured() {
-  if (!knowledgeBaseConfigured()) throw new Error('The knowledge base is off - set KB_SHEET_ID, KB_FOLDERS and GEMINI_API_KEY on the server.');
+  if (!knowledgeBaseConfigured()) throw new KnowledgeBaseError('The knowledge base is off - set KB_SHEET_ID, KB_FOLDERS and GEMINI_API_KEY on the server.', 'settings');
   for (const { pageType, id } of config.knowledgeBase.folders) {
-    if (!id || !KB_PAGE_TYPES.includes(pageType)) throw new Error(`KB_FOLDERS has "${pageType}:${id}" - each part must be a page type (${KB_PAGE_TYPES.join(', ')}), a colon and a folder ID.`);
+    if (!id || !KB_PAGE_TYPES.includes(pageType)) throw new KnowledgeBaseError(`KB_FOLDERS has "${pageType}:${id}" - each part must be a page type (${KB_PAGE_TYPES.join(', ')}), a colon and a folder ID.`, 'settings');
   }
 }
 
@@ -45,12 +46,12 @@ async function readMapTab(sheetId) {
 export function readMap(values) {
   const header = (values[0] || []).map(cell => String(cell).trim());
   const missing = Object.values(MAP_COLUMNS).filter(name => !header.includes(name));
-  if (missing.length) throw new Error(`The content sheet's "${MAP_TAB}" tab has no column called ${missing.map(m => `"${m}"`).join(', ')}.`);
+  if (missing.length) throw new KnowledgeBaseError(`The content sheet's "${MAP_TAB}" tab has no column called ${missing.map(m => `"${m}"`).join(', ')}.`, 'sheet');
   const rows = values.slice(1)
     .map(cells => Object.fromEntries(Object.entries(MAP_COLUMNS).map(([key, name]) => [key, String(cells[header.indexOf(name)] ?? '').trim()])))
     .filter(row => row.title || row.fileId || row.link)
     .map(({ link, ...row }) => ({ ...row, fileId: row.fileId || /\/d\/([\w-]+)/.exec(link)?.[1] || '' }));
-  if (!rows.length) throw new Error(`The content sheet's "${MAP_TAB}" tab is empty.`);
+  if (!rows.length) throw new KnowledgeBaseError(`The content sheet's "${MAP_TAB}" tab is empty.`, 'sheet');
   return rows;
 }
 
@@ -151,7 +152,7 @@ export async function syncDocumentList() {
     }
     const error = skipped || doc.problem;
     docs.push({
-      fileId: doc.fileId,
+      id: doc.fileId,
       title: doc.title,
       ...label,
       // Without a revision, a document that can be opened again later counts as edited, so it's read.
@@ -161,9 +162,9 @@ export async function syncDocumentList() {
     });
   }
 
-  const { added, changed } = await saveDrivePages(docs);
+  const { added, changed } = await savePages('drive', docs);
   // Blogs are known only from their folder: while a folder can't be opened, "not there" proves nothing.
-  const removed = lockedFolders.length ? 0 : await markPagesRemoved(docs.map(d => d.fileId));
+  const removed = lockedFolders.length ? 0 : await markPagesRemoved('drive', docs.map(d => d.id));
 
   const byType = {};
   for (const { pageType } of docs) byType[pageType] = (byType[pageType] || 0) + 1;

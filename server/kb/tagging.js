@@ -192,3 +192,25 @@ export function readQuestion(question, { universities, programs }) {
   const related = wanted.filter(p => (specializations.size ? !p.specialization : p.specialization));
   return { universityIds, programIds: asked.map(p => p.id), relatedProgramIds: related.map(p => p.id), topic };
 }
+
+// The same for a page that isn't a document: one on WordPress, or a draft, whose university was picked from
+// the list. Returns { pageType, title, universityId, programId, labelProblem }.
+export function labelPage({ pageType, title, universityId = null }, lists) {
+  const picked = lists.universities.find(u => u.id === universityId) || null;
+  const label = { pageType, title, universityId: picked?.id ?? null, programId: null, labelProblem: null };
+  if (pageType === 'university') return { ...label, universityId: picked?.id ?? matchUniversity(title, lists.universities).match?.id ?? null };
+  if (!['course', 'specialization'].includes(pageType)) return label;
+  const { university, program, exact } = readTitle(picked ? `${picked.shortName}${picked.mode === 'distance' ? ' distance' : ''} ${title}` : title, lists);
+  if (!university || !exact) {
+    return { ...label, labelProblem: picked ? `Its name doesn't match a program ${picked.shortName} has in the list.` : 'Its title doesn\'t clearly name one university and program from the list.' };
+  }
+  return { ...label, universityId: university.id, programId: program.id };
+}
+
+// What makes two pages the same page: the program or university they're about or, for blogs and category
+// pages, the title. Null when that isn't known.
+export function pageKey({ pageType, title, universityId, programId }) {
+  const what = { university: universityId, course: programId, specialization: programId }[pageType];
+  const subject = ['blog', 'category'].includes(pageType) ? universityNameKey(title) : what;
+  return subject ? `${pageType}:${subject}` : null;
+}

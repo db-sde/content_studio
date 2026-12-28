@@ -9,7 +9,7 @@ const TOKEN = 'test-google-token';
 export const HEADINGS = ['No.', 'University / Scope', 'Course', 'Specialization', 'Page Type', 'Exact Page Name', 'Source Folder', 'Google Doc Link', 'File ID'];
 
 export async function startGoogle() {
-  const google = { files: new Map(), locked: new Set(), sheet: [], calls: [], failures: [], pageSize: 1000 };
+  const google = { files: new Map(), locked: new Set(), sheet: [], changes: [], calls: [], failures: [], pageSize: 1000 };
   const app = express();
   const notFound = (res) => res.status(404).json({ error: { code: 404, message: 'File not found', errors: [{ reason: 'notFound' }] } });
   const visible = (id) => google.files.has(id) && !google.locked.has(id);
@@ -21,6 +21,16 @@ export async function startGoogle() {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return res.status(401).json({ error: { code: 401, message: 'Invalid Credentials' } });
     const failure = google.failures.shift();
     return failure ? res.status(failure.status).json({ error: { code: failure.status, message: 'No', errors: [{ reason: failure.reason }] } }) : next();
+  });
+  // A token is how many changes there had been.
+  app.get('/drive/changes/startPageToken', (req, res) => res.json({ startPageToken: String(google.changes.length) }));
+  app.get('/drive/changes', (req, res) => {
+    const from = Number(req.query.pageToken);
+    const to = from + google.pageSize;
+    res.json({
+      changes: google.changes.slice(from, to).map(fileId => ({ fileId })),
+      ...(to < google.changes.length ? { nextPageToken: String(to) } : { newStartPageToken: String(google.changes.length) })
+    });
   });
   app.get('/drive/files', (req, res) => {
     const parent = /^'([^']+)' in parents and trashed = false$/.exec(req.query.q)[1];
@@ -52,13 +62,19 @@ export async function startGoogle() {
     google.sheet.push([String(google.sheet.length), scope, course, specialization, pageType, title, 'General', `https://docs.google.com/document/d/${id}/edit`, id]);
     google.add(id, { name: title, parent, text });
   };
+  // Someone changes a document. `noticed: false`: Drive leaves it out of its list of changes.
+  let minute = 0;
+  google.edit = (id, changes, { noticed = true } = {}) => {
+    Object.assign(google.files.get(id), { modifiedTime: new Date(Date.UTC(2026, 11, 2, 0, ++minute)).toISOString(), ...changes });
+    if (noticed) google.changes.push(id);
+  };
   // Empty content folders, and the knowledge base switched on.
   google.reset = () => {
     __setGoogleForTests({ token: async () => TOKEN, retryDelays: [1, 1] });
     config.knowledgeBase.sheetId = 'sheet-1';
     config.knowledgeBase.folders = [{ pageType: 'course', id: 'courses' }, { pageType: 'specialization', id: 'specializations' }, { pageType: 'blog', id: 'blogs' }];
     config.gemini.apiKey = 'test-gemini-key';
-    Object.assign(google, { calls: [], failures: [], pageSize: 1000, sheet: [HEADINGS] });
+    Object.assign(google, { changes: [], calls: [], failures: [], pageSize: 1000, sheet: [HEADINGS] });
     google.files.clear();
     google.locked.clear();
     for (const id of ['courses', 'specializations', 'blogs']) google.add(id, { mimeType: FOLDER });

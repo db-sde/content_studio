@@ -15,6 +15,7 @@ import { chatbotRouter } from './routes/chatbot.js';
 import { wordpressRouter } from './routes/wordpress.js';
 import { universitiesRouter } from './routes/universities.js';
 import { reviewRouter } from './routes/review.js';
+import { knowledgeBaseRouter } from './routes/knowledgeBase.js';
 import { importParserDraft } from './routes/parserImport.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/auth.js';
@@ -64,6 +65,7 @@ export function createApp() {
   app.use('/api/wordpress', ...authed, wordpressRouter);
   app.use('/api/universities', ...authed, universitiesRouter);
   app.use('/api/review', ...authed, reviewRouter);
+  app.use('/api/knowledge-base', ...authed, knowledgeBaseRouter);
 
   app.use(errorHandler);
 

@@ -119,7 +119,7 @@ export async function setFactChecked(id, userId) {
 //   matches: none of these.
 const WITH_STATUS = `
   WITH facts AS (
-    SELECT f.*, p.title AS page_title, p.page_type, p.drive_file_id,
+    SELECT f.*, p.title AS page_title, p.page_type, p.drive_file_id, p.draft_id, pr.mode, pr.program, pr.specialization,
       concat_ws('|', f.university_id, pr.mode, pr.program) AS subject,
       CASE WHEN f.fact_type = 'naac' THEN 0 ELSE coalesce(f.year, 0) END AS of_year
     FROM kb_facts f JOIN kb_pages p ON p.id = f.source_page_id LEFT JOIN programs pr ON pr.id = f.program_id
@@ -160,15 +160,15 @@ export async function countFacts() {
 }
 
 // `toLookAt`: only the ones in conflict or without a source. The same thing's facts come one after another.
-export async function listFacts({ toLookAt = false, limit = 100, offset = 0 } = {}) {
+export async function listFacts({ toLookAt = false, limit = 100 } = {}) {
   const db = await getDb();
   const { rows } = await db.query(`${WITH_STATUS}
-    SELECT l.id, l.university_id AS "universityId", l.program_id AS "programId", l.fact_type AS type, l.value, l.unit_or_period AS unit, l.year,
+    SELECT l.id, un.short_name AS university, l.mode, l.program, l.specialization, l.fact_type AS type, l.value, l.unit_or_period AS unit, l.year,
       l.source_quote AS quote, l.status, l.checked_at AS "checkedAt", u.name AS "checkedBy",
-      l.source_page_id AS "pageId", l.page_title AS "pageTitle", l.page_type AS "pageType", l.drive_file_id AS "driveFileId"
-    FROM labelled l LEFT JOIN users u ON u.id = l.checked_by_user_id
+      l.source_page_id AS "pageId", l.page_title AS "pageTitle", l.page_type AS "pageType", l.drive_file_id AS "driveFileId", l.draft_id AS "draftId"
+    FROM labelled l JOIN universities un ON un.id = l.university_id LEFT JOIN users u ON u.id = l.checked_by_user_id
     WHERE NOT $1::boolean OR l.status <> 'matches'
-    ORDER BY l.university_id, l.subject, l.fact_type, l.unit_or_period, l.source_page_id, l.id LIMIT $2 OFFSET $3
-  `, [toLookAt, limit, offset]);
+    ORDER BY lower(un.short_name), l.subject, l.fact_type, l.unit_or_period, l.source_page_id, l.id LIMIT $2
+  `, [toLookAt, limit]);
   return rows;
 }

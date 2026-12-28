@@ -16,6 +16,7 @@ import {
 } from '../repositories/kbFactsRepo.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
 import { kbBudgetStatus } from './budget.js';
+import { OUR_FAULT, explainError } from './errors.js';
 import { FACT_TYPES, normalizeValue, isStated, sameSentence } from './factValues.js';
 
 // One batch at a time, and not a large one: what it costs is only known once it's answered, so this is how
@@ -213,8 +214,7 @@ async function collectAnswers(batchId, lists, result) {
       try {
         await saveAnswer(page, JSON.parse(answer.text), lists);
       } catch (e) {
-        console.error(`[kb] couldn't save the facts of page ${page.id}:`, e);
-        problem = e instanceof SyntaxError ? 'Claude\'s answer wasn\'t in the form it was asked for.' : 'Something went wrong in Content Studio - see the server log.';
+        problem = e instanceof SyntaxError ? 'Claude\'s answer wasn\'t in the form it was asked for.' : explainError(e, `couldn't save the facts of page ${page.id}`);
       }
     }
     if (problem) await markFactsFailed(page, problem);
@@ -226,7 +226,7 @@ function explain(e) {
   if (e.status === 401) return 'Claude didn\'t accept the key in ANTHROPIC_API_KEY.';
   // The SDK's errors all have a status, if only an empty one when Claude couldn't be reached.
   if ('status' in e) return `Claude couldn't be asked for the facts: ${e.error?.error?.message || e.message}`;
-  return /ANTHROPIC_API_KEY/.test(e.message) ? e.message : 'Something went wrong in Content Studio - see the server log.';
+  return /ANTHROPIC_API_KEY/.test(e.message) ? e.message : OUR_FAULT;
 }
 
 // Saves the answers that have come in, then hands over the next pages. Returns { read, failed, sent, waiting,
@@ -234,14 +234,15 @@ function explain(e) {
 // says why nothing more could be done (Claude can't be reached, or the budget); it's null when all is well.
 export async function updateFacts() {
   const result = { read: 0, failed: 0, sent: 0, waiting: false, stopped: null };
-  const [universities, programs] = await Promise.all([listUniversities(), listAllPrograms()]);
-  const lists = { universities, programs };
+  // Most runs find nothing to do, and then don't need the lists.
+  let loading = null;
+  const getLists = () => (loading ||= Promise.all([listUniversities(), listAllPrograms()]).then(([universities, programs]) => ({ universities, programs })));
   try {
     const batchId = await getFactsBatchId();
     if (batchId) {
       try {
         if (!await batchHasEnded(batchId)) return { ...result, waiting: true };
-        await collectAnswers(batchId, lists, result);
+        await collectAnswers(batchId, await getLists(), result);
       } catch (e) {
         // Deleted, or from another account's key: its pages are still due.
         if (e.status !== 404) throw e;
@@ -256,6 +257,7 @@ export async function updateFacts() {
       result.stopped = `The knowledge base's spending limit for today ($${budgetUsd.toFixed(2)}) is reached. It carries on tomorrow.`;
       return result;
     }
+    const lists = await getLists();
     await setFactsBatchId(await submitBatch(pages.map(page => ({
       id: requestId(page), model: config.knowledgeBase.model, system: INSTRUCTIONS, prompt: promptFor(page, subjectOf(page, lists)),
       schema: ANSWER, effort: 'low', maxTokens: MAX_TOKENS

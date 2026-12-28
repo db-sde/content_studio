@@ -1,7 +1,7 @@
 import { getDb } from '../db/index.js';
 import { withTransaction } from '../db/pgPool.js';
 
-// The knowledge base's tables (migration 022).
+// The knowledge base's pages, sections, sync and usage (migrations 022 to 024). Its facts are in kbFactsRepo.js.
 
 // A document is read again when it's new or back again, was edited or renamed, or is now labelled as
 // something else.
@@ -14,17 +14,20 @@ const TO_READ = `(EXCLUDED.status = 'pending' AND (
 // Can't be opened, or isn't a page.
 const SET_ASIDE = `EXCLUDED.status <> 'pending'`;
 
-// Saves what's in Drive now: [{ fileId, title, pageType, universityId, programId, labelProblem, revision,
-// status, error }], where status is 'pending' (can be read), 'failed' (can't be opened) or 'skipped' (not
+// A page is a document in Drive or a draft in Content Studio.
+const SOURCE_ID = { drive: 'drive_file_id', studio: 'draft_id' };
+
+// Saves what there is now: [{ id (the document's or draft's), title, pageType, universityId, programId, labelProblem,
+// revision, status, error }], where status is 'pending' (can be read), 'failed' (can't be opened) or 'skipped' (not
 // a page). A document that hasn't changed isn't written, so its status stays. Returns { added, changed }.
-export async function saveDrivePages(docs) {
+export async function savePages(source, docs) {
   const db = await getDb();
   const { rows } = await db.query(`
-    INSERT INTO kb_pages (source, drive_file_id, title, page_type, university_id, program_id, label_problem, drive_revision, status, error)
-    SELECT 'drive', d."fileId", d.title, d."pageType", d."universityId", d."programId", d."labelProblem", d.revision, d.status, d.error
-    FROM jsonb_to_recordset($1::jsonb) AS d("fileId" text, title text, "pageType" text, "universityId" int, "programId" int,
+    INSERT INTO kb_pages (source, ${SOURCE_ID[source]}, title, page_type, university_id, program_id, label_problem, drive_revision, status, error)
+    SELECT $2, d.id, d.title, d."pageType", d."universityId", d."programId", d."labelProblem", d.revision, d.status, d.error
+    FROM jsonb_to_recordset($1::jsonb) AS d(id text, title text, "pageType" text, "universityId" int, "programId" int,
       "labelProblem" text, revision text, status text, error text)
-    ON CONFLICT (drive_file_id) DO UPDATE SET
+    ON CONFLICT (${SOURCE_ID[source]}) DO UPDATE SET
       title = EXCLUDED.title,
       page_type = EXCLUDED.page_type,
       university_id = EXCLUDED.university_id,
@@ -42,28 +45,28 @@ export async function saveDrivePages(docs) {
       OR (kb_pages.title, kb_pages.label_problem) IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.label_problem)
       OR ${LABEL_CHANGED}
     RETURNING (xmax = 0) AS added
-  `, [JSON.stringify(docs)]);
+  `, [JSON.stringify(docs), source]);
   const added = rows.filter(r => r.added).length;
   return { added, changed: rows.length - added };
 }
 
-// Documents that are no longer in Drive. They're kept, marked as removed, in case they come back.
-export async function markPagesRemoved(fileIdsStillThere) {
+// Documents and drafts that are no longer there. They're kept, marked as removed, in case they come back.
+export async function markPagesRemoved(source, idsStillThere) {
   const db = await getDb();
   const { rowCount } = await db.query(`
     UPDATE kb_pages SET status = 'removed', error = NULL, updated_at = iso_now()
-    WHERE source = 'drive' AND status <> 'removed' AND NOT (drive_file_id = ANY($1::text[]))
-  `, [fileIdsStillThere]);
+    WHERE source = $2 AND status <> 'removed' AND NOT (${SOURCE_ID[source]} = ANY($1::text[]))
+  `, [idsStillThere, source]);
   return rowCount;
 }
 
-// The next documents to read. One that Drive won't show has no revision: the list of documents
-// (saveDrivePages) says when it can be read again.
+// The next pages to read. A document that Drive won't show has no revision: the list of documents (savePages)
+// says when it can be read again.
 export async function listDuePages(limit) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT id, drive_file_id, title, content_hash, attempts FROM kb_pages
-    WHERE source = 'drive' AND status IN ('pending', 'failed') AND next_attempt_at <= iso_now() AND drive_revision IS NOT NULL
+    SELECT id, drive_file_id, draft_id, title, content_hash, attempts FROM kb_pages
+    WHERE status IN ('pending', 'failed') AND next_attempt_at <= iso_now() AND drive_revision IS NOT NULL
     ORDER BY next_attempt_at, id LIMIT $1
   `, [limit]);
   return rows;
@@ -150,4 +153,123 @@ export async function sumKbUsage(since) {
     FROM kb_usage WHERE created_at >= $1 GROUP BY model, batch
   `, [since]);
   return rows;
+}
+
+// What each page is, without its text: for telling which ones are the same page (tagging.js pageKey).
+export async function listPageLabels() {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT id, source, page_type AS "pageType", title, university_id AS "universityId", program_id AS "programId"
+    FROM kb_pages WHERE status NOT IN ('removed', 'skipped')
+  `);
+  return rows;
+}
+
+// Drafts that an Admin approved, or that are live: the live ones first, then the newest. Only their names, in
+// the draft's own field names; the text is read later. `draftId`: only that one.
+export async function listFinishedDrafts(pageTypes, draftId = null) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT d.id, d.page_type, d.status, d.updated_at, d.wordpress_url, d.source_filename,
+      f.form->>'university_id' AS university_id, f.form->>'university_name' AS university_name,
+      f.form->>'program_name' AS program_name, f.form->>'spec_name' AS spec_name, f.form->>'seo_title' AS seo_title
+    FROM drafts d CROSS JOIN LATERAL (SELECT d.form_data_json::json AS form OFFSET 0) f
+    WHERE (d.status = 'approved' OR d.wordpress_url IS NOT NULL) AND d.page_type = ANY($1::text[]) AND ($2::text IS NULL OR d.id = $2)
+    ORDER BY d.wordpress_url IS NULL, d.updated_at DESC, d.id
+  `, [pageTypes, draftId]);
+  return rows;
+}
+
+// Each page's address on WordPress, or null when it isn't live: [{ id, url }].
+export async function saveLivePages(pages) {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_pages p SET wp_url = l.url, wp_status = CASE WHEN l.url IS NULL THEN 'not_live' ELSE 'live' END, updated_at = iso_now()
+    FROM jsonb_to_recordset($1::jsonb) AS l(id int, url text) WHERE p.id = l.id AND p.wp_url IS DISTINCT FROM l.url
+  `, [JSON.stringify(pages)]);
+}
+
+// ---------------------------------------------------------------- the sync
+
+// Only one server syncs at a time: the one whose name is on the row, until `until`. Returns how far the last
+// sync got, or null when another one is at it.
+export async function takeSyncLease(owner, until) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    UPDATE kb_state SET locked_by = $1, locked_until = $2 WHERE id = 1 AND (locked_until IS NULL OR locked_until < iso_now())
+    RETURNING drive_page_token AS "pageToken", last_full_check_at AS "lastFullCheckAt"
+  `, [owner, until]);
+  return rows[0] || null;
+}
+
+export async function renewSyncLease(owner, until) {
+  const db = await getDb();
+  await db.query('UPDATE kb_state SET locked_until = $2 WHERE id = 1 AND locked_by = $1', [owner, until]);
+}
+
+// `problem`: what went wrong, or null. `fullCheckDone`: everything was compared, and nothing went wrong with that.
+export async function endSync(owner, { problem, fullCheckDone }) {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_state SET locked_by = NULL, locked_until = NULL, last_error = $2,
+      last_full_check_at = CASE WHEN $3::boolean THEN iso_now() ELSE last_full_check_at END
+    WHERE id = 1 AND locked_by = $1
+  `, [owner, problem, fullCheckDone]);
+}
+
+// Drive has been checked up to `pageToken`; `listProblems` is given when the list of documents was read.
+export async function saveDriveCheck({ pageToken, listProblems = null }) {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_state SET drive_page_token = $1, last_synced_at = iso_now(), list_problems = coalesce($2, list_problems) WHERE id = 1
+  `, [pageToken, listProblems && JSON.stringify(listProblems)]);
+}
+
+// Pages that failed are tried again now, not when their turn comes.
+export async function retryFailedPages() {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_pages SET facts_attempts = 0, next_attempt_at = CASE WHEN status = 'failed' THEN iso_now() ELSE next_attempt_at END
+    WHERE status = 'failed' OR facts_attempts > 0
+  `);
+}
+
+// ---------------------------------------------------------------- the Admin's screen
+
+const COUNTED = `status NOT IN ('removed', 'skipped')`;
+
+export async function getSyncState() {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT last_synced_at AS "lastSyncedAt", last_error AS problem, list_problems AS "listProblems",
+      coalesce(locked_until > iso_now(), false) AS syncing, facts_batch_id IS NOT NULL AS "readingFacts"
+    FROM kb_state WHERE id = 1
+  `);
+  const { listProblems, ...state } = rows[0];
+  return { ...state, ...(listProblems ? JSON.parse(listProblems) : { lockedFolders: [], leftOut: [] }) };
+}
+
+// [{ pageType, total, indexed, failed, live, lastChangedAt, lastTitle }]
+export async function countPagesByType() {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT page_type AS "pageType", count(*)::int AS total, (count(*) FILTER (WHERE status = 'indexed'))::int AS indexed,
+      (count(*) FILTER (WHERE status = 'failed'))::int AS failed, count(DISTINCT wp_url)::int AS live,
+      max(drive_revision) AS "lastChangedAt", (array_agg(title ORDER BY drive_revision DESC NULLS LAST, id))[1] AS "lastTitle"
+    FROM kb_pages WHERE ${COUNTED} GROUP BY page_type
+  `);
+  return rows;
+}
+
+// Pages that couldn't be read, then the ones that were read but have no facts: it isn't clear what they're
+// about, or Claude couldn't read them. `total` counts the ones past the limit too.
+export async function listPagesWithProblems(limit) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT id, title, page_type AS "pageType", drive_file_id AS "driveFileId", draft_id AS "draftId",
+      CASE WHEN status = 'failed' THEN error ELSE coalesce(label_problem, facts_error) END AS reason, (count(*) OVER ())::int AS total
+    FROM kb_pages WHERE ${COUNTED} AND (status = 'failed' OR label_problem IS NOT NULL OR (facts_error IS NOT NULL AND facts_attempts > 0))
+    ORDER BY status = 'failed' DESC, lower(title), id LIMIT $1
+  `, [limit]);
+  return { total: rows[0]?.total || 0, pages: rows.map(({ total: _total, ...page }) => page) };
 }

@@ -128,3 +128,29 @@ export async function readSheet(id, range) {
   const body = await get(`${config.google.sheetsUrl}/spreadsheets/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}`, asJson);
   return body.values || [];
 }
+
+// Drive keeps a list of everything that changes among the files this login can see. A page token is a place
+// in that list; this is its end, now. (developers.google.com/workspace/drive/api/guides/manage-changes)
+export async function getChangesToken() {
+  const { startPageToken } = await get(drive('changes/startPageToken', { supportsAllDrives: 'true' }), asJson);
+  return startPageToken;
+}
+
+// How many changes there have been since a token, and the token to go on from next time.
+export async function countChanges(pageToken) {
+  let count = 0;
+  let next = pageToken;
+  for (;;) {
+    const page = await get(drive('changes', {
+      pageToken: next,
+      fields: 'nextPageToken,newStartPageToken,changes(fileId)',
+      pageSize: '1000',
+      includeRemoved: 'true',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true'
+    }), asJson);
+    count += (page.changes || []).length;
+    if (!page.nextPageToken) return { count, pageToken: page.newStartPageToken || next };
+    next = page.nextPageToken;
+  }
+}

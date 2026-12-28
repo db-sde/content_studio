@@ -4,6 +4,7 @@ import { config, assertWordpressConfigured } from '../config.js';
 import { mapToWordPress, conformToSchema, pickLinkedPost, pageTitle, sameOnPage, wordpressSlug, htmlToText, LINKED_FIELDS, IMAGE_LABELS } from './wordpressAcf.js';
 import { sniffImage, extensionForMime, slugify, formatBytes } from '../utils/imageFiles.js';
 import { isSummaryPageType } from '../../src/config/summaryPages.js';
+import { decodeText } from '../../src/config/textEntities.js';
 
 // The only file that talks to WordPress directly. Authenticates with an Application Password
 // (WP Admin > Users > profile > Application Passwords) via HTTP Basic auth — this is WordPress's
@@ -584,53 +585,49 @@ export async function updateLivePageFields(pageType, postId, changesFor) {
   return { status: 'updated', fields: Object.keys(changes), post: { id: updated?.id ?? Number(postId), link: updated?.link, acf, linkedIds } };
 }
 
-// Every published page of one type, as the chatbot's copy needs it: { id, link, modified, acf,
-// linkedIds }. For resending the whole catalog to the chatbot (chatbotSync.js), so it includes pages
-// made by hand in WordPress, not only ones published from here. 100 per request, newest first.
-export async function listPublishedPages(pageType) {
+// Every post of one type that a query finds, 100 per request, oldest first.
+async function listPosts(pageType, query) {
   assertWordpressConfigured();
   const slug = postTypeSlug(pageType);
-  const pages = [];
+  const posts = [];
   for (let page = 1; page <= 50; page++) {
     let batch;
     try {
-      batch = await wpRequest('GET', `${slug}?status=publish&per_page=100&page=${page}&orderby=id&order=asc&_fields=id,link,modified_gmt,acf`, { slug });
+      batch = await wpRequest('GET', `${slug}?${query}&per_page=100&page=${page}&orderby=id&order=asc`, { slug });
     } catch (e) {
       if (e.code === 'rest_post_invalid_page_number') break; // past the last page
       throw e;
     }
     if (!Array.isArray(batch)) break;
-    for (const post of batch) {
-      const acf = post.acf && typeof post.acf === 'object' && !Array.isArray(post.acf) ? post.acf : {};
-      const linkedIds = {};
-      for (const key of Object.keys(LINKED_FIELDS[pageType] || {})) if (linkedIdOf(acf[key])) linkedIds[key] = linkedIdOf(acf[key]);
-      pages.push({ id: post.id, link: post.link, modified: post.modified_gmt ? `${post.modified_gmt.replace(/\.\d+$/, '')}Z` : undefined, acf, linkedIds });
-    }
+    posts.push(...batch);
     if (batch.length < 100) break;
   }
-  return pages;
+  return posts;
+}
+
+const modifiedOf = (post) => (post.modified_gmt ? `${post.modified_gmt.replace(/\.\d+$/, '')}Z` : undefined);
+
+// Every published page of one type, as the chatbot's copy needs it: { id, link, modified, acf,
+// linkedIds }. For resending the whole catalog to the chatbot (chatbotSync.js), so it includes pages
+// made by hand in WordPress, not only ones published from here.
+export async function listPublishedPages(pageType) {
+  return (await listPosts(pageType, 'status=publish&_fields=id,link,modified_gmt,acf')).map(post => {
+    const acf = post.acf && typeof post.acf === 'object' && !Array.isArray(post.acf) ? post.acf : {};
+    const linkedIds = {};
+    for (const key of Object.keys(LINKED_FIELDS[pageType] || {})) if (linkedIdOf(acf[key])) linkedIds[key] = linkedIdOf(acf[key]);
+    return { id: post.id, link: post.link, modified: modifiedOf(post), acf, linkedIds };
+  });
+}
+
+// Every published page of one type, by name only: { title, link }. For the knowledge base (kb/livePages.js).
+export async function listLiveTitles(pageType) {
+  return (await listPosts(pageType, 'status=publish&_fields=title,link')).map(post => ({ title: decodeText(htmlToText(post.title?.rendered)), link: post.link }));
 }
 
 // Pages of one type that are no longer live - in Trash, back to draft, or pending review - so the
 // chatbot can drop its copy (chatbotSync.js resendAllToChatbot). The three statuses the chatbot
 // takes as "not published". { id, slug, status, modified } each.
 export async function listUnpublishedPages(pageType) {
-  assertWordpressConfigured();
-  const slug = postTypeSlug(pageType);
-  const pages = [];
-  for (let page = 1; page <= 50; page++) {
-    let batch;
-    try {
-      batch = await wpRequest('GET', `${slug}?status=trash,draft,pending&per_page=100&page=${page}&orderby=id&order=asc&context=edit&_fields=id,slug,status,modified_gmt`, { slug });
-    } catch (e) {
-      if (e.code === 'rest_post_invalid_page_number') break;
-      throw e;
-    }
-    if (!Array.isArray(batch)) break;
-    for (const post of batch) {
-      pages.push({ id: post.id, slug: post.slug || String(post.id), status: post.status, modified: post.modified_gmt ? `${post.modified_gmt.replace(/\.\d+$/, '')}Z` : undefined });
-    }
-    if (batch.length < 100) break;
-  }
-  return pages;
+  return (await listPosts(pageType, 'status=trash,draft,pending&context=edit&_fields=id,slug,status,modified_gmt'))
+    .map(post => ({ id: post.id, slug: post.slug || String(post.id), status: post.status, modified: modifiedOf(post) }));
 }

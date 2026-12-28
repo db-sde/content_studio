@@ -1,4 +1,4 @@
-// Reads the documents that are due (new, edited, or worth another try) into the knowledge base: the text is
+// Reads the pages that are due (new, edited, or worth another try) into the knowledge base: the text is
 // cut into sections, and each section gets its embedding. Progress is saved per document, so a restart
 // carries on where it stopped, and a document that fails never stops the others.
 //
@@ -7,10 +7,13 @@ import crypto from 'node:crypto';
 import { EMBEDDING_MODEL, embedTexts } from '../integrations/geminiEmbeddings.js';
 import { listDuePages, savePageSections, markPageUnchanged, markPageFailed, recordKbUsage } from '../repositories/kbRepo.js';
 import { runWithConcurrencyLimit } from '../utils/concurrency.js';
+import { isoAfter } from '../utils/time.js';
 import { kbBudgetStatus } from './budget.js';
 import { readDocument } from './documents.js';
+import { explainError } from './errors.js';
 import { recheckSources } from './facts.js';
 import { cutIntoSections } from './sections.js';
+import { readDraft } from './studioPages.js';
 
 const AT_ONCE = 3;
 const PER_ROUND = 20; // the budget is checked once a round
@@ -19,9 +22,6 @@ const RETRY_DELAYS_MS = [600, 3600, 21600, 86400].map(s => s * 1000);
 // This many documents in a row that Google or Gemini couldn't handle means they're down, not the documents.
 const OUTAGE_AFTER = 3;
 
-// The app's own time format (iso_now() in 001_init.sql).
-const isoAfter = (ms) => new Date(Date.now() + ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-
 const hashOf = (...parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
 // Sections of different universities' pages often say the same thing; the title and headings in front tell
@@ -29,7 +29,7 @@ const hashOf = (...parts) => crypto.createHash('sha256').update(JSON.stringify(p
 const textToEmbed = (title, { heading, text }) => [title, heading, text].filter(Boolean).join('\n\n');
 
 async function indexPage(page) {
-  const text = await readDocument(page.drive_file_id);
+  const text = await (page.draft_id ? readDraft(page.draft_id) : readDocument(page.drive_file_id));
   const contentHash = hashOf(page.title, text);
   if (contentHash === page.content_hash) {
     await markPageUnchanged(page.id);
@@ -60,9 +60,8 @@ export async function indexDuePages() {
         result.stopped = e.message;
         return;
       }
-      if (!e.kind) console.error(`[kb] couldn't index page ${page.id}:`, e);
       const delay = RETRY_DELAYS_MS[Math.min(page.attempts, RETRY_DELAYS_MS.length - 1)];
-      await markPageFailed(page.id, { error: e.kind ? e.message : 'Something went wrong in Content Studio - see the server log.', nextAttemptAt: isoAfter(delay) });
+      await markPageFailed(page.id, { error: explainError(e, `couldn't index page ${page.id}`), nextAttemptAt: isoAfter(delay) });
       result.failed++;
       outage = e.kind === 'unavailable' ? outage + 1 : 0;
       if (outage >= OUTAGE_AFTER) result.stopped = e.message;
