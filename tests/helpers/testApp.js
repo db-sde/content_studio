@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
+import { vector } from '@electric-sql/pglite-pgvector';
 import { __setPoolForTests } from '../../server/db/pgPool.js';
 import { getDb } from '../../server/db/index.js';
 import { createApp } from '../../server/app.js';
@@ -25,7 +26,7 @@ function normalizeRows(rows) {
 export const TEST_UNIVERSITY = { id: 9001, officialName: 'Test University', shortName: 'Test University Online' };
 
 export async function startTestApp() {
-  const pg = new PGlite();
+  const pg = new PGlite({ extensions: { vector } }); // vector: the knowledge base's embeddings (migration 022)
   const stats = { queries: 0, bytes: 0, log: [] };
 
   const query = async (sql, params) => {

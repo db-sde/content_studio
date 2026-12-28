@@ -9,6 +9,13 @@ function numberFromEnv(name, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// "course:<folder id>,blog:<folder id>" -> [{ pageType, id }]
+const foldersFromEnv = (name) => (process.env[name] || '').split(',').map(part => part.trim()).filter(Boolean)
+  .map(part => {
+    const [pageType, id = ''] = part.split(':').map(s => s.trim());
+    return { pageType, id };
+  });
+
 export const config = {
   port: Number(process.env.PORT || 4000),
   // Neon (hosted Postgres) connection string, e.g. postgres://user:pass@ep-xxx.neon.tech/dbname?sslmode=require
@@ -50,6 +57,20 @@ export const config = {
   chatbot: {
     baseUrl: (process.env.CHATBOT_BASE_URL || '').trim().replace(/\/+$/, ''),
     webhookSecret: process.env.CHATBOT_CATALOG_WEBHOOK_SECRET || ''
+  },
+
+  // The knowledge base (server/kb/): the team's Google Docs, read with a Google service account that can
+  // only view them. Off unless both are set. Who it signs in as isn't set here: Google's library finds
+  // that through GOOGLE_APPLICATION_CREDENTIALS, which Render fills in.
+  knowledgeBase: {
+    // The content sheet, whose "University Course Map" tab says what each document is.
+    sheetId: (process.env.KB_SHEET_ID || '').trim(),
+    // The content folders, each with the type of page kept in it.
+    folders: foldersFromEnv('KB_FOLDERS')
+  },
+  google: {
+    driveUrl: 'https://www.googleapis.com/drive/v3',
+    sheetsUrl: 'https://sheets.googleapis.com/v4'
   },
 
   wordpress: {
@@ -97,6 +118,8 @@ export const config = {
     wordpressTimeoutMs: numberFromEnv('WORDPRESS_TIMEOUT_MS', 30000),
     // The chatbot runs on Render too and may need a minute to wake; a send that times out is retried.
     chatbotTimeoutMs: numberFromEnv('CHATBOT_TIMEOUT_MS', 60000),
+    // Google Drive and Sheets: turning a long document into text takes Google a while.
+    googleTimeoutMs: numberFromEnv('GOOGLE_TIMEOUT_MS', 60000),
     // Hero / Certificate images: the largest file a writer may upload (and the largest one publishing
     // will fetch back from Cloudinary), and how long a Cloudinary upload or download may take.
     imageUploadMaxBytes: numberFromEnv('IMAGE_UPLOAD_MAX_BYTES', 10 * 1024 * 1024),
