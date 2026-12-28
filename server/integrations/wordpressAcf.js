@@ -54,6 +54,31 @@ const PLACEMENT_PAGES = new Set(['university', 'course', 'specialization']);
 //   - specialization: a filled Syllabus Section Paragraph as Syllabus Content;
 //   - university: a filled Accreditations Paragraph.
 const sameText = (a, b) => htmlToText(a).replace(/\s+/g, ' ').trim() === htmlToText(b).replace(/\s+/g, ' ').trim();
+
+// Whether a value about to be sent reads the same as what the live page holds. WordPress gives values
+// back in its own shapes (a number for "5", false for an empty list, <p> added around text), so the
+// words are compared, and in a list only the columns being sent.
+export function sameOnPage(sent, live) {
+  const empty = (v) => v === null || v === undefined || v === false || v === '' || (Array.isArray(v) && !v.length);
+  if (empty(sent) && empty(live)) return true;
+  if (Array.isArray(sent)) {
+    return sent.length === (Array.isArray(live) ? live.length : 0) && sent.every((row, i) => sameOnPage(row, live[i]));
+  }
+  if (sent && typeof sent === 'object') {
+    return !!live && typeof live === 'object' && Object.keys(sent).every(k => sameOnPage(sent[k], live[k]));
+  }
+  if (live && typeof live === 'object') return false;
+  return sameText(empty(sent) ? '' : String(sent), empty(live) ? '' : String(live));
+}
+
+// The last part of a page's address as WordPress makes it from the title (sanitize_title): lower case
+// without accents, dots and slashes as hyphens, other punctuation gone. "MBA in Sales & Marketing" ->
+// "mba-in-sales-marketing".
+export function wordpressSlug(title) {
+  return htmlToText(title).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[./\u2013\u2014]/g, '-').replace(/[^a-z0-9 _-]/g, '')
+    .replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+}
 export function publishingUpdates(acf, pageType, live = {}) {
   const changes = {};
   if (PLACEMENT_PAGES.has(pageType)) {

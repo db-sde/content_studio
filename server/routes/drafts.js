@@ -15,6 +15,7 @@ import { canEditFieldServer } from '../utils/serverPermissions.js';
 import { isInInternBucket } from '../../src/utils/permissions.js';
 import { validateFactsOnly, validateState, transformToACF } from '../../src/config/schemas.js';
 import { createNotification, listDraftRemarks } from '../repositories/notificationsRepo.js';
+import { recordDraftEvent } from '../repositories/reviewRepo.js';
 import { publishDraftToWordPress } from '../integrations/wordpressClient.js';
 import { pageTitle } from '../integrations/wordpressAcf.js';
 import { generateImages, getGenerationStatus, getImageHistory, regenerateImage, getCurrentPrompt, patchPrompt, deleteImage } from '../integrations/imagePipelineClient.js';
@@ -757,6 +758,7 @@ async function adminSetStatus(draft, targetStatus, currentUser, { message = null
   const updated = await setDraftPriority(draft.id, ['intern_editing', 'senior_review'].includes(targetStatus));
 
   await upsertDirectoryIfApproved(draft, updated);
+  if (targetStatus === 'approved') await recordDraftEvent({ draftId: draft.id, type: 'approved', userId: currentUser.id });
 
   const notifyFn = notify && ADMIN_OVERRIDE_NOTIFY[targetStatus];
   if (notifyFn) {
@@ -835,6 +837,7 @@ async function applyStatusAction(draft, action, currentUser, { message = null, n
   else if (spec.priority === 'clear') updated = await setDraftPriority(draft.id, false);
 
   await upsertDirectoryIfApproved(draft, updated);
+  if (spec.newStatus === 'approved') await recordDraftEvent({ draftId: draft.id, type: 'approved', userId: currentUser.id });
 
   if (spec.notify && notify) {
     const { type, recipientRole, recipientUserId } = spec.notify(updated);
@@ -954,6 +957,7 @@ draftsRouter.post('/:id/publish-to-wordpress', asyncRoute(async (req, res) => {
   await rememberNewAttachments(published.images);
 
   const updated = await setWordpressPublishInfo(draft.id, { postId: published.id, url: published.link });
+  await recordDraftEvent({ draftId: draft.id, type: 'published', userId: req.currentUser.id, url: published.link });
   // The page goes to the chatbot's catalog in the background (queued here, never awaited over the
   // network); `chatbot` says whether it was queued, skipped (and why), or the sync is off.
   const chatbot = await queueChatbotSync({ draftId: draft.id, pageType: draft.page_type, published });

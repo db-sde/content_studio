@@ -9,7 +9,7 @@ import { getPool, withTransaction } from './pgPool.js';
 // Children before parents, respecting every FK in migrations_pg/001-002 — learning_queue and
 // evaluation_logs both reference generation_logs (and learning_queue also references
 // field_records), so those must go first or the later DELETEs would violate the FK constraint.
-// notifications/directory_entries reference drafts ON DELETE CASCADE, so deleting drafts last
+// notifications/draft_events/draft_review_snapshots/directory_entries reference drafts ON DELETE CASCADE, so deleting drafts last
 // would also clear them automatically — deleting explicitly here anyway for a clear, auditable
 // per-table count rather than relying on an implicit cascade.
 const DELETE_ORDER = [
@@ -18,6 +18,8 @@ const DELETE_ORDER = [
   'field_records',
   'generation_logs',
   'notifications',
+  'draft_events',
+  'draft_review_snapshots',
   'directory_entries',
   'drafts'
 ];

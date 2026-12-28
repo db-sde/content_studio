@@ -11,9 +11,8 @@ import { withTransaction } from '../db/pgPool.js';
 import { createNotification } from '../repositories/notificationsRepo.js';
 import { listUniversities } from '../repositories/universitiesRepo.js';
 import { UNIVERSITY_NAME_KEY, isUniversityUnmatched, linkUniversity } from '../../src/config/universities.js';
-import { PARSER_SOURCE, verifySignature, toFormData, handOffRemark } from '../integrations/parserImport.js';
+import { PARSER_SOURCE, PARSER_USER_EMAIL, verifySignature, toFormData, handOffRemark } from '../integrations/parserImport.js';
 
-const PARSER_USER_EMAIL = 'document-parser@system.degreebaba';
 const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 
 function fail(status, message) {

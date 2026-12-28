@@ -36,7 +36,8 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={toast}>
       {children}
-      <div className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2.5 w-full max-w-sm pointer-events-none">
+      {/* On a phone: at the top, clear of the buttons at the bottom of the screen. */}
+      <div className="fixed bottom-5 right-5 max-[499px]:bottom-auto max-[499px]:top-16 z-[100] flex flex-col gap-2.5 w-full max-w-[min(24rem,calc(100vw-2.5rem))] pointer-events-none">
         {toasts.map(t => {
           const variant = VARIANTS[t.type] || VARIANTS.info;
           const Icon = variant.icon;

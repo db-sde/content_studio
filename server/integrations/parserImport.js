@@ -11,6 +11,8 @@ import { rowsToHtmlList, htmlToText } from './wordpressAcf.js';
 import { bulletListHtmlToText, normalizeLoadedFormData, schemas } from '../../src/config/schemas.js';
 
 export const PARSER_SOURCE = 'parser';
+// The account imports are credited to (migration 013); it can't sign in.
+export const PARSER_USER_EMAIL = 'document-parser@system.degreebaba';
 const MAX_SKEW_SECONDS = 300;
 
 // ── request signing (same scheme as the parser's chatbot sync) ──────────────────────────────────

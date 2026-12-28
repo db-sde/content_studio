@@ -72,6 +72,8 @@ import {
 import { SummaryUploadPanel } from './components/SummaryUploadPanel';
 import { SummaryField, SeoField, SerpPreview, ReadingTimeField } from './components/SummaryFields';
 import { isSummaryPageType, SUMMARY_AI_FIELDS } from './config/summaryPages';
+import PhoneApp from './phone/PhoneApp';
+import { isPhoneScreen } from './phone/phoneLogic';
 import './App.css';
 
 // Per-page-type icon + blurb for the home screen template cards. Purely cosmetic — deliberately
@@ -3672,8 +3674,17 @@ function useServerWakingNotice() {
   }, [toast]);
 }
 
+// The Admin on a phone gets the phone screens (src/phone); everyone else, and every larger screen, the
+// full site. Decided as the page loads, never while someone is working.
+const openedOnPhone = () => isPhoneScreen({
+  width: window.innerWidth,
+  coarsePointer: window.matchMedia('(pointer: coarse)').matches,
+  shortSide: Math.min(window.screen.width, window.screen.height)
+});
+
 function App() {
-  const { status } = useAuth();
+  const { currentUser, status } = useAuth();
+  const [onPhone, setOnPhone] = useState(openedOnPhone);
   useServerWakingNotice();
 
   const inviteMatch = window.location.pathname.match(/^\/invite\/([^/]+)$/);
@@ -3685,6 +3696,7 @@ function App() {
   if (status === 'loading') return null;
   if (status === 'needs-bootstrap') return <BootstrapScreen />;
   if (status === 'logged-out') return <LoginScreen />;
+  if (onPhone && currentUser?.role === 'admin') return <PhoneApp onOpenFullSite={() => setOnPhone(false)} />;
 
   return <ContentStudioApp />;
 }
