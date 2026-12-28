@@ -3,6 +3,7 @@ import {
   FileText, CreditCard, Landmark, Table, BookOpen, UserCheck,
   Briefcase, Star, MessageSquare
 } from 'lucide-react';
+import { universityIdOf, isUniversityUnmatched } from './universities.js';
 
 export const PAGE_TYPES = {
   UNIVERSITY: 'university',
@@ -72,7 +73,7 @@ export const schemas = {
         title: 'Basic Info',
         icon: 'Info',
         fields: [
-          { key: 'university_name', type: 'TEXT_INPUT', label: 'University Name', placeholder: 'e.g. NMIMS', required: true },
+          { key: 'university_name', type: 'UNIVERSITY', label: 'University Name', placeholder: 'Search the university list…', required: true },
           { key: 'university_full_name', type: 'TEXT_INPUT', label: 'University Full Name', placeholder: 'e.g. Narsee Monjee Institute...' },
           { key: 'hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the university', required: true, rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook that names the university and its flagship credential or mode of study. This is the first text a prospective student reads.' } },
           { key: 'hero_image', type: 'IMAGE', label: 'Hero Image', hint: 'Becomes the page\'s Featured Image on WordPress.' },
@@ -245,7 +246,7 @@ export const schemas = {
         icon: 'Info',
         fields: [
           { key: 'program_name', type: 'TEXT_INPUT', label: 'Program Name', placeholder: 'e.g. MBA in General Management', required: true },
-          { key: 'university_name', type: 'TEXT_INPUT', label: 'University Name', placeholder: 'e.g. NMIMS', required: true },
+          { key: 'university_name', type: 'UNIVERSITY', label: 'University Name', placeholder: 'Search the university list…', required: true },
           { key: 'linked_university', type: 'SEARCHABLE_SELECT', directoryPageType: 'university', label: 'Linked University', placeholder: 'Search approved universities…' },
           { key: 'hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the course', required: true, rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook naming the program and university, highlighting its most distinctive credential.' } },
           { key: 'hero_image', type: 'IMAGE', label: 'Hero Image', hint: 'Becomes the page\'s Featured Image on WordPress.' },
@@ -432,7 +433,7 @@ export const schemas = {
         icon: 'Info',
         fields: [
           { key: 'spec_name', type: 'TEXT_INPUT', label: 'Specialization Name', placeholder: 'e.g. MBA in Marketing Management', required: true },
-          { key: 'university_name', type: 'TEXT_INPUT', label: 'University Name', placeholder: 'e.g. NMIMS', required: true },
+          { key: 'university_name', type: 'UNIVERSITY', label: 'University Name', placeholder: 'Search the university list…', required: true },
           { key: 'linked_university', type: 'SEARCHABLE_SELECT', directoryPageType: 'university', label: 'Linked University', placeholder: 'Search approved universities…' },
           { key: 'linked_course', type: 'SEARCHABLE_SELECT', directoryPageType: 'course', scopedByFieldKey: 'linked_university', label: 'Linked Course', placeholder: 'Search approved courses…' },
           { key: 'specialization_hero_description', type: 'TEXTAREA', label: 'Hero Short Description', placeholder: 'A short description of the specialization', rows: 3, aiAssist: { instructions: 'Write a 1-2 sentence hook naming the specialization and the university, and what this specialization prepares a student for. This is the first text a prospective student reads.' } },
@@ -1005,6 +1006,8 @@ const fieldHasContent = (state, field) => {
 
 // Checks whether a single field satisfies its "required" rule
 const fieldPasses = (state, field) => {
+  // A university counts once it's one from the shared list, not just a typed name.
+  if (field.type === 'UNIVERSITY') return !!universityIdOf(state) && String(state[field.key] ?? '').trim() !== '';
   if (field.type === 'REPEATER') {
     const rows = (state[field.key] || []).filter(row => isRowFilled(row, field.subfields));
     return rows.length >= (field.minItems || 1);
@@ -1014,6 +1017,11 @@ const fieldPasses = (state, field) => {
   }
   return !!state[field.key] && String(state[field.key]).trim() !== '';
 };
+
+const requiredMessage = (state, field, section) =>
+  field.type === 'UNIVERSITY' && isUniversityUnmatched(state)
+    ? `"${field.label}" must be picked from the list - "${state[field.key]}" isn't matched to it yet (${section.title}).`
+    : `"${field.label}" is required (${section.title}).`;
 
 // Validates the state and returns an object: { isValid: boolean, errors: string[], invalidFields: Record<string, boolean> }
 // Options: `schema` - the page's effective schema with the admin's field settings applied (see
@@ -1033,7 +1041,7 @@ export const validateState = (state, pageType, { schema = schemas[pageType], ski
           const count = (state[field.key] || []).filter(row => isRowFilled(row, field.subfields)).length;
           errors.push(`"${field.label}" requires at least ${field.minItems || 1} item(s), found ${count} (${sec.title}).`);
         } else {
-          errors.push(`"${field.label}" is required (${sec.title}).`);
+          errors.push(requiredMessage(state, field, sec));
         }
       }
     });
@@ -1065,7 +1073,7 @@ export const validateFactsOnly = (state, pageType, { schema = schemas[pageType],
           const count = (state[field.key] || []).filter(row => isRowFilled(row, field.subfields)).length;
           errors.push(`"${field.label}" requires at least ${field.minItems || 1} item(s), found ${count} (${sec.title}).`);
         } else {
-          errors.push(`"${field.label}" is required (${sec.title}).`);
+          errors.push(requiredMessage(state, field, sec));
         }
       }
     });

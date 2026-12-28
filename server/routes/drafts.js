@@ -20,6 +20,8 @@ import { pageTitle } from '../integrations/wordpressAcf.js';
 import { generateImages, getGenerationStatus, getImageHistory, regenerateImage, getCurrentPrompt, patchPrompt, deleteImage } from '../integrations/imagePipelineClient.js';
 import { upsertDirectoryEntry } from '../repositories/directoryRepo.js';
 import { getEffectiveSchemas, getPublishSchemas } from '../repositories/fieldSettingsRepo.js';
+import { listUniversities } from '../repositories/universitiesRepo.js';
+import { UNIVERSITY_ID_KEY, UNIVERSITY_NAME_KEY, hasUniversity, universityIdOf, isUniversityUnmatched, needsUniversityLink, linkUniversity } from '../../src/config/universities.js';
 import { aiFieldsOf, fieldsOutOfInternReach } from '../../src/config/fieldSettings.js';
 import crypto from 'node:crypto';
 import { withTransaction } from '../db/pgPool.js';
@@ -79,6 +81,15 @@ async function upsertDirectoryIfApproved(draft, updated) {
 
 function notFound() {
   const err = new Error('Draft not found'); err.status = 404; return err;
+}
+
+// Why an incomplete draft can't move on. An older draft can look finished and still have a university
+// that was typed in before the shared list existed, so that one is named.
+function incompleteError(draft, { invalidFields }, message = 'This draft still has required fields missing') {
+  const unmatched = invalidFields[UNIVERSITY_NAME_KEY] && isUniversityUnmatched(draft.form_data);
+  const err = new Error(unmatched ? `Pick this page's university from the list first - "${draft.form_data[UNIVERSITY_NAME_KEY]}" isn't matched to it yet` : message);
+  err.status = 409;
+  return err;
 }
 
 async function loadDraftOr404(id) {
@@ -401,10 +412,13 @@ draftsRouter.put('/:id', asyncRoute(async (req, res) => {
   };
 
   const schema = (await getEffectiveSchemas())[draft.page_type];
-  const safeFormData = { ...draft.form_data };
+  let safeFormData = { ...draft.form_data };
   const skippedKeys = [];
   let appliedChanges = 0;
+  const pickedUniversity = hasUniversity(draft.page_type) && UNIVERSITY_ID_KEY in formData
+    && universityIdOf(formData) !== universityIdOf(draft.form_data);
   Object.keys(formData).forEach(key => {
+    if (key === UNIVERSITY_ID_KEY) return; // goes with the name - below
     const incoming = formData[key];
     const changed = JSON.stringify(incoming) !== JSON.stringify(draft.form_data[key]);
     if (!changed) return;
@@ -415,6 +429,22 @@ draftsRouter.put('/:id', asyncRoute(async (req, res) => {
       skippedKeys.push(key);
     }
   });
+
+  // The university's id and name are one field to the caller - whoever may change the name picks the
+  // id - and they're made to agree with the shared list here, whatever was sent (see linkUniversity).
+  if (pickedUniversity) {
+    if (canEditFieldServer(draft.page_type, UNIVERSITY_NAME_KEY, permissionCtx, schema)) {
+      safeFormData[UNIVERSITY_ID_KEY] = universityIdOf(formData);
+      appliedChanges++;
+    } else if (!skippedKeys.includes(UNIVERSITY_NAME_KEY)) {
+      skippedKeys.push(UNIVERSITY_NAME_KEY);
+    }
+  }
+  if (appliedChanges > 0 && hasUniversity(draft.page_type) && needsUniversityLink(draft.form_data, safeFormData)) {
+    safeFormData = linkUniversity(draft.form_data, safeFormData, await listUniversities());
+    const same = (key) => JSON.stringify(safeFormData[key]) === JSON.stringify(draft.form_data[key]);
+    if (Object.keys({ ...draft.form_data, ...safeFormData }).every(same)) appliedChanges = 0;
+  }
 
   // Nothing the caller is allowed to change actually differs from what's stored - don't write. The
   // client autosaves on a timer whether or not anything was typed, and every one of those used to
@@ -600,9 +630,8 @@ draftsRouter.post(
     // in incomplete facts.
     const schema = (await getEffectiveSchemas())[draft.page_type];
     const skipField = fieldsOutOfInternReach({ role: req.currentUser.role, draftStatus: draft.status });
-    if (!validateFactsOnly(draft.form_data, draft.page_type, { schema, skipField }).isValid) {
-      const err = new Error('Required facts fields are not all filled in yet'); err.status = 409; throw err;
-    }
+    const factsCheck = validateFactsOnly(draft.form_data, draft.page_type, { schema, skipField });
+    if (!factsCheck.isValid) throw incompleteError(draft, factsCheck, 'Required facts fields are not all filled in yet');
 
     const { fields: requested, facts, onlyEmpty } = req.body || {};
     if (!Array.isArray(requested) || !requested.length) {
@@ -715,8 +744,9 @@ async function adminSetStatus(draft, targetStatus, currentUser, { message = null
   if (targetStatus === draft.status) {
     const err = new Error('This draft is already in that status'); err.status = 409; throw err;
   }
-  if (targetStatus === 'approved' && !validateState(draft.form_data, draft.page_type, { schema: (await getEffectiveSchemas())[draft.page_type] }).isValid) {
-    const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
+  if (targetStatus === 'approved') {
+    const check = validateState(draft.form_data, draft.page_type, { schema: (await getEffectiveSchemas())[draft.page_type] });
+    if (!check.isValid) throw incompleteError(draft, check);
   }
 
   await updateDraftStatus(draft.id, targetStatus);
@@ -781,11 +811,12 @@ async function checkStatusAction(draft, action, currentUser) {
   // another Intern's half-finished specialization to the Senior.
   assertCanActAsOwner(currentUser, draft);
   // An Intern sending on isn't held up by fields only a Senior/Admin may fill; approval still is.
-  if (spec.requiresComplete && !validateState(draft.form_data, draft.page_type, {
-    schema: (await getEffectiveSchemas())[draft.page_type],
-    skipField: fieldsOutOfInternReach({ role: currentUser.role, draftStatus: draft.status })
-  }).isValid) {
-    const err = new Error('This draft still has required fields missing'); err.status = 409; throw err;
+  if (spec.requiresComplete) {
+    const check = validateState(draft.form_data, draft.page_type, {
+      schema: (await getEffectiveSchemas())[draft.page_type],
+      skipField: fieldsOutOfInternReach({ role: currentUser.role, draftStatus: draft.status })
+    });
+    if (!check.isValid) throw incompleteError(draft, check);
   }
   return spec;
 }

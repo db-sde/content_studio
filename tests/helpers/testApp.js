@@ -20,6 +20,10 @@ function normalizeRows(rows) {
   });
 }
 
+// A university in the shared list for the tests' own pages: a page can only be sent on or approved
+// with one from the list. The real 67 are there too - migration 020 fills them in.
+export const TEST_UNIVERSITY = { id: 9001, officialName: 'Test University', shortName: 'Test University Online' };
+
 export async function startTestApp() {
   const pg = new PGlite();
   const stats = { queries: 0, bytes: 0, log: [] };
@@ -48,6 +52,8 @@ export async function startTestApp() {
     end: async () => {}
   });
   await getDb(); // runs the real migrations + seed through the app's own boot path
+  await query("INSERT INTO universities (id, official_name, short_name, mode) VALUES ($1, $2, $3, 'online')",
+    [TEST_UNIVERSITY.id, TEST_UNIVERSITY.officialName, TEST_UNIVERSITY.shortName]);
 
   const app = createApp();
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -116,5 +122,5 @@ export async function completeSpecializationFormData(overrides = {}) {
   schemas.specialization.sections.forEach(sec => sec.fields.forEach(f => {
     if (f.required) data[f.key] = f.type === 'REPEATER' ? [] : 'Test value';
   }));
-  return { ...data, spec_name: 'Online MBA in Marketing Management', university_name: 'Test University Online', ...overrides };
+  return { ...data, spec_name: 'Online MBA in Marketing Management', university_id: TEST_UNIVERSITY.id, university_name: TEST_UNIVERSITY.shortName, ...overrides };
 }

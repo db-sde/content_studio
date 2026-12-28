@@ -5,10 +5,11 @@ import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import {
   Bold, Italic, List, ListOrdered, Heading2, Heading3, Link as LinkIcon,
-  Trash2, Plus, X, Search, PenLine
+  Trash2, Plus, X, Search, PenLine, Check
 } from 'lucide-react';
 import { parseRepeaterPasteText, decideFieldPaste, decideSubfieldPaste } from '../utils/pasteParsing';
 import { defaultSemesterLabel, isGeneratedSemesterLabel } from '../config/schemas';
+import { UNIVERSITY_MODE_LABELS, findUniversity, searchUniversities, suggestUniversities } from '../config/universities';
 
 const MULTI_FIELD_PASTE_HINT = 'That looks like several fields at once, so it wasn\'t pasted here - use "Paste Data" at the top to fill them all.';
 
@@ -171,6 +172,139 @@ export const SearchableSelect = ({ label, placeholder, required, value, onChange
               <PenLine className="w-3.5 h-3.5 shrink-0" />
               {trimmedValue ? `Use "${trimmedValue}" (not in the list)` : 'Other — type your own'}
             </button>
+          </div>
+        )}
+      </div>
+    </FieldWrapper>
+  );
+};
+
+// UNIVERSITY Field — search-as-you-type over the shared university list (config/universities.js).
+// Unlike SearchableSelect, what's typed is only a search: the page's university changes when one is
+// picked, so a name that isn't in the list can't get in. `value` is the draft's university name and
+// `universityId` its id; a name without an id (an older draft, a Micro App page, a paste) is shown as
+// not matched, with the likeliest universities one click away. `onPick(university)`, or null to clear.
+export const UniversityPicker = ({ label, placeholder, required, value, universityId, universities = [], loadFailed, onPick, error, disabled, labelSuffix, fieldKey, pasteFieldNames }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlighted, setHighlighted] = useState(-1);
+  const listRef = useRef(null);
+
+  const search = (text) => {
+    setQuery(text);
+    setHighlighted(text.trim() ? 0 : -1);
+    setIsOpen(true);
+  };
+  const close = () => {
+    setIsOpen(false);
+    setQuery('');
+    setHighlighted(-1);
+  };
+  const pick = (university) => {
+    onPick(university);
+    close();
+  };
+  const paste = useFieldPaste({ fieldKey, label, onChange: search, pasteFieldNames });
+
+  const results = isOpen ? searchUniversities(query, universities) : [];
+  const selected = findUniversity(universities, universityId);
+  const isUnmatched = !!value && !universityId && universities.length > 0;
+
+  const onKeyDown = (e) => {
+    if (e.key === 'Escape' && isOpen) {
+      e.preventDefault();
+      close();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (isOpen && results[highlighted]) pick(results[highlighted]);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen) { setIsOpen(true); return; }
+      const next = Math.min(Math.max(highlighted + (e.key === 'ArrowDown' ? 1 : -1), 0), results.length - 1);
+      setHighlighted(next);
+      listRef.current?.children[next]?.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  const notice = paste.hint || (isUnmatched && (
+    <>
+      &ldquo;{value}&rdquo; isn&apos;t matched to the university list{disabled ? '.' : ' yet - pick the right one:'}
+      {!disabled && suggestUniversities(value, universities).map(u => (
+        <button key={u.id} type="button" onClick={() => pick(u)} className="ml-1.5 underline font-bold hover:text-orange-hover">{u.shortName}</button>
+      ))}
+    </>
+  ));
+
+  const listId = `${fieldKey}-universities`;
+  // While searching, the box holds the search and the current university stays readable as its placeholder.
+  return (
+    <FieldWrapper label={label} required={required} error={error} notice={notice || null} labelSuffix={labelSuffix || (selected && UNIVERSITY_MODE_LABELS[selected.mode])}>
+      <div className="relative">
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+        <input
+          type="text"
+          id={fieldKey}
+          role="combobox"
+          aria-label={label}
+          aria-expanded={isOpen}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={isOpen && results[highlighted] ? `${listId}-${results[highlighted].id}` : undefined}
+          autoComplete="off"
+          placeholder={isOpen && value ? value : placeholder}
+          value={isOpen ? query : value || ''}
+          disabled={disabled}
+          onFocus={() => setIsOpen(true)}
+          onClick={() => setIsOpen(true)}
+          onBlur={close}
+          onChange={(e) => search(e.target.value)}
+          onPaste={paste.onPaste}
+          onKeyDown={onKeyDown}
+          className={`w-full pl-9 pr-9 py-2.5 rounded-lg border bg-white text-navy placeholder:text-muted/60 focus:outline-none focus:ring-2 focus:ring-navy/15 focus:border-navy transition-all duration-200 text-sm disabled:bg-off disabled:text-muted disabled:cursor-not-allowed ${
+            error ? 'border-danger ring-2 ring-danger/10' : isUnmatched ? 'border-orange' : 'border-border hover:border-border-strong'
+          }`}
+        />
+        {value && !disabled && (
+          <button
+            type="button"
+            aria-label={`Clear ${label}`}
+            onClick={() => pick(null)}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-muted hover:text-navy"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+
+        {isOpen && !disabled && (
+          // Pressing the mouse in the list mustn't take the focus: losing it closes the list before the click lands.
+          <div onMouseDown={(e) => e.preventDefault()} className="absolute top-full left-0 mt-1.5 w-full bg-white border border-border rounded-xl shadow-premium-hover text-sm z-50 overflow-hidden">
+            <div ref={listRef} id={listId} role="listbox" aria-label={label} className="max-h-64 overflow-y-auto">
+              {results.map((u, i) => (
+                <button
+                  type="button"
+                  key={u.id}
+                  id={`${listId}-${u.id}`}
+                  role="option"
+                  aria-selected={u.id === universityId}
+                  tabIndex={-1}
+                  onClick={() => pick(u)}
+                  className={`flex items-start gap-2 w-full text-left px-3.5 py-2 hover:bg-off transition-colors ${i === highlighted ? 'bg-off' : ''}`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-navy font-semibold">{u.shortName}</span>
+                    <span className="block text-[11px] text-muted">{u.officialName} · {UNIVERSITY_MODE_LABELS[u.mode]}</span>
+                  </span>
+                  {u.id === universityId && <Check className="w-3.5 h-3.5 mt-0.5 shrink-0 text-green-success" />}
+                </button>
+              ))}
+            </div>
+            {results.length === 0 && (
+              <p className="px-3.5 py-2.5 text-xs text-muted">
+                {universities.length > 0
+                  ? 'No university in the list matches. If it\'s missing, ask an Admin to add it.'
+                  : loadFailed ? 'The university list couldn\'t be loaded. Reload the page to try again.' : 'Loading the university list…'}
+              </p>
+            )}
           </div>
         )}
       </div>

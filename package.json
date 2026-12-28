@@ -14,6 +14,7 @@
     "dev:all": "concurrently \"npm run dev\" \"npm run server:dev\"",
     "db:migrate-data": "node server/db/migrateSqliteToPostgres.js",
     "db:backfill-directory": "node server/db/backfillDirectoryEntries.js",
+    "db:link-universities": "node server/db/linkDraftUniversities.js",
     "test": "node --test --test-timeout=60000 \"tests/*.test.js\"",
     "test:python": "cd image_pipeline && venv/bin/python -m pytest tests -q",
     "check": "npm run lint && npm test && npm run build"

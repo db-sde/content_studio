@@ -30,6 +30,7 @@ CI (`.github/workflows/ci.yml`) runs all of this on every push to `main` and eve
 | File | Protects |
 |---|---|
 | `api.workflow.test.js` | Who may edit, send, delete and assign; the review chain; authorship; duplicate detection; which notifications go to whom |
+| `universities.test.js` | The shared university list: which typed names are matched and which are left to a person; Admin-only changes; a draft's id and name staying in step; no sending on without a university from the list; duplicates by id; the one-time matching script |
 | `ai.pipeline.test.js` | The cost shape of AI generation, through the real routes with fake Claude/GPT clients: one prompt-cache warm-up per page, every field reading the same cached prefix (nothing per-field inside it), no GPT call for the SEO title/meta, at most 2 writes + 2 evaluations per field, empty or cut-off drafts rewritten once and never saved blank, and cached tokens priced correctly in every cost total |
 | `api.usage.test.js` | Database-transfer budgets for polled endpoints (query count and bytes); caches never go stale; no-op saves don't write; cost totals stay a few rows |
 | `limits.test.js` | Each limit really blocks: daily AI budget, image generations per hour, requests per user, failed sign-ins, outbound timeouts |

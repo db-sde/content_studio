@@ -5,7 +5,7 @@ import './helpers/env.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { startTestApp } from './helpers/testApp.js';
+import { startTestApp, TEST_UNIVERSITY } from './helpers/testApp.js';
 import { sign } from '../server/integrations/parserImport.js';
 import { isInInternBucket } from '../src/utils/permissions.js';
 
@@ -134,6 +134,7 @@ test('an intern sending it to the Senior straight from the bucket takes it and i
   schemas.university.sections.forEach(sec => sec.fields.forEach(f => {
     if (f.type !== 'REPEATER' && f.type !== 'IMAGE') formData[f.key] = `Filled ${f.key}`;
   }));
+  formData.university_id = TEST_UNIVERSITY.id; // the university is one from the shared list
   await t.query('UPDATE drafts SET form_data_json = $1 WHERE id = $2', [JSON.stringify(formData), id]);
   const r = await t.api(mistu, 'PATCH', `/api/drafts/${id}/status`, { action: 'send-to-senior' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
