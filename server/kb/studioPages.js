@@ -1,6 +1,7 @@
 // Pages made in Content Studio that have no document in Drive: the University pages, mostly. Each is read
 // from its draft, once an Admin has approved it. Where Drive has a document for the same page, that one
-// counts and the draft doesn't, so a page is never in the knowledge base twice.
+// counts and the draft doesn't, so a page is never in the knowledge base twice. A document that never could be
+// read (not shared, or empty) doesn't count.
 //
 // Blog and category drafts are left out: Content Studio holds only their summary. The pages themselves are
 // in Drive.
@@ -22,7 +23,7 @@ export async function syncStudioPages(draftId = null) {
   const [drafts, pages, universities, programs] = await Promise.all([
     listFinishedDrafts(FULL_PAGES, draftId), listPageLabels(), listUniversities(), listAllPrograms()
   ]);
-  const taken = new Set(pages.filter(p => p.source === 'drive').map(pageKey).filter(Boolean));
+  const taken = new Set(pages.filter(p => p.source === 'drive' && p.readable).map(pageKey).filter(Boolean));
   const kept = [];
   const toSave = [];
   // Live ones come first, then the newest: of two drafts for one page, that's the one that counts.

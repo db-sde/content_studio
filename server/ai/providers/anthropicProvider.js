@@ -117,13 +117,24 @@ export async function submitBatch(requests, { timeoutMs = 120000 } = {}) {
   return batch.id;
 }
 
-export async function batchHasEnded(batchId, { timeoutMs = 30000 } = {}) {
-  const batch = await getClient().messages.batches.retrieve(batchId, { timeout: timeoutMs });
-  return batch.processing_status === 'ended';
+// 'working', 'ended', or 'gone': deleted, made with another account's key, or so old (29 days) that its answers
+// aren't kept any more.
+export async function batchStatus(batchId, { timeoutMs = 30000 } = {}) {
+  try {
+    const batch = await getClient().messages.batches.retrieve(batchId, { timeout: timeoutMs });
+    if (batch.processing_status !== 'ended') return 'working';
+    return batch.results_url ? 'ended' : 'gone';
+  } catch (e) {
+    if (e.status === 404) return 'gone';
+    throw e;
+  }
 }
 
+// These are about our account or the model's name, so every request gets the same answer.
+const ACCOUNT_ERRORS = ['authentication_error', 'permission_error', 'billing_error', 'not_found_error'];
+
 // An ended batch's answers, one at a time and in any order: { id, text, stopReason, usage }, or, when there is
-// none, { id, error, retry }, where `retry` says it may work another time (nothing was billed).
+// none (and nothing was billed), { id, error, ourAccount }.
 export async function* batchAnswers(batchId, { timeoutMs = 120000 } = {}) {
   const answers = await getClient().messages.batches.results(batchId, { timeout: timeoutMs });
   for await (const { custom_id: id, result } of answers) {
@@ -132,7 +143,7 @@ export async function* batchAnswers(batchId, { timeoutMs = 120000 } = {}) {
       yield { id, text: message.content.find(block => block.type === 'text')?.text || '', stopReason: message.stop_reason, usage: usageFrom(message) };
     } else {
       const problem = result.error?.error;
-      yield { id, error: problem?.message || result.type, retry: problem?.type !== 'invalid_request_error' };
+      yield { id, error: problem?.message || `no answer came (${result.type})`, ourAccount: ACCOUNT_ERRORS.includes(problem?.type) };
     }
   }
 }

@@ -10,8 +10,8 @@ export const EMBEDDING_MODEL = 'gemini-embedding-001';
 export const EMBEDDING_DIMENSIONS = 1536;
 const TEXTS_PER_REQUEST = 50;
 
-// `kind`: key (Gemini didn't accept the key), unavailable (busy, over its limit or can't be reached -
-// worth trying again later), refused.
+// `kind`: key (Gemini didn't accept the key, or its account has run out of credit), unavailable (busy, over its
+// limit or can't be reached - worth trying again later), refused.
 export class GeminiError extends Error {
   constructor(message, kind) {
     super(message);
@@ -31,6 +31,7 @@ async function explain(res) {
   try { error = (await res.json())?.error || {}; } catch { /* not JSON */ }
   const said = String(error.message || 'no reason given').slice(0, 300);
   if (res.status === 429 || res.status >= 500) return new GeminiError(`Gemini is busy or over its limit (${res.status}): ${said}`, 'unavailable');
+  if (res.status === 402) return new GeminiError(`The Gemini account has run out of credit (402): ${said}`, 'key');
   if ([401, 403].includes(res.status) || error.details?.some(d => d.reason === 'API_KEY_INVALID')) {
     return new GeminiError(`Gemini didn't accept the key in GEMINI_API_KEY (${res.status}): ${said}`, 'key');
   }

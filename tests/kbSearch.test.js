@@ -110,6 +110,8 @@ test('Gemini being busy is waited out; a wrong key or an odd answer is reported'
   assert.equal((await embedTexts(['a'], { taskType: 'RETRIEVAL_QUERY' })).embeddings.length, 1);
   gemini.failures = [500, 503];
   await assert.rejects(embedTexts(['a'], { taskType: 'RETRIEVAL_QUERY' }), { kind: 'unavailable' });
+  gemini.failures = [402];
+  await assert.rejects(embedTexts(['a'], { taskType: 'RETRIEVAL_QUERY' }), { kind: 'key', message: /run out of credit/ });
   gemini.size = 768;
   await assert.rejects(embedTexts(['a'], { taskType: 'RETRIEVAL_QUERY' }), /isn't as expected: 1 embeddings of 768 numbers/);
   config.gemini.apiKey = 'wrong';

@@ -9,10 +9,10 @@
 // again (sync.js), and each run picks up where the last one stopped. A page is read again when its text or
 // label changes, or the instructions or model here do.
 import { config } from '../config.js';
-import { submitBatch, batchHasEnded, batchAnswers } from '../ai/providers/anthropicProvider.js';
+import { submitBatch, batchStatus, batchAnswers } from '../ai/providers/anthropicProvider.js';
 import { recordKbUsage } from '../repositories/kbRepo.js';
 import {
-  listPagesDueForFacts, getPageForFacts, getFactsBatchId, setFactsBatchId, listFactsOfPage, savePageFacts, markFactsFailed, setQuotesFound
+  factsAreDue, listPagesDueForFacts, getPageForFacts, getFactsBatchId, setFactsBatchId, listFactsOfPage, savePageFacts, markFactsFailed, setQuotesFound
 } from '../repositories/kbFactsRepo.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
 import { kbBudgetStatus } from './budget.js';
@@ -22,6 +22,10 @@ import { FACT_TYPES, normalizeValue, isStated, sameSentence } from './factValues
 // One batch at a time, and not a large one: what it costs is only known once it's answered, so this is how
 // far the daily limit can be overshot.
 const PAGES_PER_BATCH = 200;
+// Claude couldn't be asked the last time (no credit, a wrong key, an outage): one page goes first, to see whether
+// it can again. Handing over a full batch means fetching all its text, which the database's transfer quota counts,
+// and this is tried every 15 minutes.
+let onePageFirst = false;
 // Includes Claude's thinking. A page with 40 facts takes about 5,000.
 const MAX_TOKENS = 16000;
 // Counts up when the instructions or the answer's form change, so that every page is read again.
@@ -107,7 +111,7 @@ function promptFor(page, { university, programs }) {
   return [
     `Title: ${page.title}`,
     `University: ${university ? `${university.shortName} (${university.officialName})` : 'none'}`,
-    ...(programs.length ? ['Programs:', ...programs.map((p, i) => `${i + 1}. ${programName(p)}`)] : []),
+    ...(programs.length ? ['Programs:', ...programs.map(p => `${p.id}. ${programName(p)}`)] : []),
     '', '<page>', page.text || '', '</page>'
   ].join('\n');
 }
@@ -122,7 +126,7 @@ function readFact(raw, programs, pageText) {
   let program = null;
   if (!UNIVERSITY_FACTS.includes(type)) {
     // A page about one program is about that one, also when Claude says "the whole university".
-    program = programs.length === 1 ? programs[0] : programs[raw.program - 1] || null;
+    program = programs.length === 1 ? programs[0] : programs.find(p => p.id === raw.program) || null;
     if (!program && raw.program !== 0) return null;
   }
   const value = String(raw.value).trim();
@@ -202,7 +206,11 @@ const requestId = (page) => `${page.id}-${page.key}`;
 
 async function collectAnswers(batchId, lists, result) {
   for await (const answer of batchAnswers(batchId)) {
-    if (answer.retry) continue; // the page is still due
+    if (answer.ourAccount) {
+      // Not the page's fault: it's still due.
+      result.stopped = `Claude couldn't be asked for the facts: ${answer.error}`;
+      continue;
+    }
     const pageId = Number(answer.id.split('-')[0]);
     const page = await getPageForFacts(version(), pageId);
     if (page && page.facts_key === page.key && requestId(page) === answer.id) continue; // saved before a restart
@@ -240,28 +248,31 @@ export async function updateFacts() {
   try {
     const batchId = await getFactsBatchId();
     if (batchId) {
-      try {
-        if (!await batchHasEnded(batchId)) return { ...result, waiting: true };
-        await collectAnswers(batchId, await getLists(), result);
-      } catch (e) {
-        // Deleted, or from another account's key: its pages are still due.
-        if (e.status !== 404) throw e;
-      }
+      const status = await batchStatus(batchId);
+      if (status === 'working') return { ...result, waiting: true };
+      // The pages of a batch that's gone are still due.
+      if (status === 'ended') await collectAnswers(batchId, await getLists(), result);
       await setFactsBatchId(null);
+      if (result.stopped) {
+        onePageFirst = true;
+        return result;
+      }
     }
 
-    const pages = await listPagesDueForFacts(version(), PAGES_PER_BATCH);
-    if (!pages.length) return result;
+    if (!await factsAreDue(version())) return result;
     const { exceeded, budgetUsd } = await kbBudgetStatus();
     if (exceeded) {
       result.stopped = `The knowledge base's spending limit for today ($${budgetUsd.toFixed(2)}) is reached. It carries on tomorrow.`;
       return result;
     }
     const lists = await getLists();
+    const pages = await listPagesDueForFacts(version(), onePageFirst ? 1 : PAGES_PER_BATCH);
+    onePageFirst = true;
     await setFactsBatchId(await submitBatch(pages.map(page => ({
       id: requestId(page), model: config.knowledgeBase.model, system: INSTRUCTIONS, prompt: promptFor(page, subjectOf(page, lists)),
       schema: ANSWER, effort: 'low', maxTokens: MAX_TOKENS
     }))));
+    onePageFirst = false;
     result.sent = pages.length;
   } catch (e) {
     console.error('[kb] facts:', e);

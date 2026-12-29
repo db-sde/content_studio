@@ -155,11 +155,13 @@ export async function sumKbUsage(since) {
   return rows;
 }
 
-// What each page is, without its text: for telling which ones are the same page (tagging.js pageKey).
+// What each page is, without its text: for telling which ones are the same page (tagging.js pageKey). `readable` is
+// false for one that never could be read: not shared, or empty.
 export async function listPageLabels() {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT id, source, page_type AS "pageType", title, university_id AS "universityId", program_id AS "programId"
+    SELECT id, source, page_type AS "pageType", title, university_id AS "universityId", program_id AS "programId",
+      NOT (status = 'failed' AND content_hash IS NULL) AS readable
     FROM kb_pages WHERE status NOT IN ('removed', 'skipped')
   `);
   return rows;

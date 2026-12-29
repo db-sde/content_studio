@@ -17,7 +17,8 @@ import { kbBudgetStatus } from '../server/kb/budget.js';
 const USAGE = { input_tokens: 6000, output_tokens: 1000 };
 
 // Answers each page with claude.answers[title]: { facts, ... }, or a whole result ({ type: 'errored', ... }).
-const claude = { sent: [], batches: new Map(), answers: {}, busy: false, error: null };
+// `asked`: how many pages it was last asked to take, also when it refused.
+const claude = { asked: 0, sent: [], batches: new Map(), answers: {}, busy: false, error: null, archived: false };
 const titleOf = (request) => /^Title: (.*)$/m.exec(request.params.messages[0].content)[1];
 function resultFor(request) {
   const { type, stop_reason: stopReason = 'end_turn', text, ...answer } = claude.answers[titleOf(request)] || {};
@@ -27,6 +28,7 @@ function resultFor(request) {
 }
 const batches = {
   async create({ requests }, options) {
+    claude.asked = requests.length;
     if (claude.error) throw claude.error;
     assert.ok(options.timeout > 0);
     claude.sent.push(requests);
@@ -36,7 +38,7 @@ const batches = {
   },
   async retrieve(id) {
     if (!claude.batches.has(id)) throw Object.assign(new Error('Not found'), { status: 404 });
-    return { id, processing_status: claude.busy ? 'in_progress' : 'ended' };
+    return { id, processing_status: claude.busy ? 'in_progress' : 'ended', results_url: claude.busy || claude.archived ? null : `https://claude.test/${id}` };
   },
   async results(id) {
     // In another order than they were asked in, as Claude may.
@@ -59,7 +61,7 @@ beforeEach(async () => {
   await t.query('DELETE FROM kb_pages');
   await t.query('DELETE FROM kb_usage');
   await t.query('UPDATE kb_state SET facts_batch_id = NULL');
-  Object.assign(claude, { sent: [], answers: {}, busy: false, error: null });
+  Object.assign(claude, { sent: [], answers: {}, busy: false, error: null, archived: false });
   claude.batches.clear();
   config.limits.kbDailyBudgetUsd = kbDailyBudgetUsd;
 });
@@ -79,6 +81,7 @@ async function addPage(title, text, { university = 'NMIMS Online', program = 'MB
   await setText(rows[0].id, text);
   return rows[0].id;
 }
+// `program`: 0 for the whole university. On a page about one program, any other number is that one.
 const fact = (type, value, quote, { program = 1, unit = 'none', year = null } = {}) => ({ type, program, quote, value, unit, year });
 const FEE_TEXT = 'The total program fee is Rs 1,79,000.';
 const FEE = fact('fee', 'Rs 1,79,000', FEE_TEXT, { unit: 'total' });
@@ -132,8 +135,9 @@ test('pages are handed over in one batch, each with what it can be about', async
   assert.deepEqual([params.model, params.output_config.effort, params.output_config.format.type], ['claude-haiku-5-5', 'low', 'json_schema']);
   assert.ok(params.max_tokens > 0 && !('temperature' in params));
   const about = Object.fromEntries(requests.map(r => [titleOf(r), r.params.messages[0].content]));
-  assert.match(about['NMIMS MBA'], /^University: NMIMS Online \(.+\)\nPrograms:\n1\. Online MBA\n\n<page>\n[\s\S]*The total program fee is Rs 1,79,000\.\n<\/page>$/m);
-  assert.match(about.NMIMS, /1\. Online MBA\n2\. Online Executive MBA\n3\. Online BBA\n\n/);
+  assert.match(about['NMIMS MBA'], /^University: NMIMS Online \(.+\)\nPrograms:\n\d+\. Online MBA\n\n<page>\n[\s\S]*The total program fee is Rs 1,79,000\.\n<\/page>$/m);
+  const [mba, executive, bba] = ['MBA', 'Executive MBA', 'BBA'].map(name => programOf('NMIMS Online', name).id);
+  assert.ok(about.NMIMS.includes(`Programs:\n${mba}. Online MBA\n${executive}. Online Executive MBA\n${bba}. Online BBA\n\n`), about.NMIMS);
   for (const title of ['A blog', 'Unclear']) assert.match(about[title], /^University: none\n\n<page>/m);
 });
 
@@ -176,15 +180,37 @@ test('a university\'s page gives facts per program; a blog or an unclear page gi
     await addPage('A blog', FEE_TEXT, { type: 'blog' }),
     await addPage('Unclear', FEE_TEXT, { program: null, problem: 'Which program?' })
   ];
+  const [mba, bba, elsewhere] = [programOf('NMIMS Online', 'MBA').id, programOf('NMIMS Online', 'BBA').id, programOf('Amity University Online', 'MBA').id];
   claude.answers.NMIMS = { facts: [
-    fact('fee', 'Rs 1,79,000', 'The MBA costs Rs 1,79,000.', { program: 1, unit: 'total' }),
-    fact('fee', 'Rs 1,79,000', 'The BBA costs Rs 1,79,000.', { program: 3, unit: 'total' }),
-    fact('fee', 'Rs 1,79,000', 'The BBA costs Rs 1,79,000.', { program: 9, unit: 'total' })
+    fact('fee', 'Rs 1,79,000', 'The MBA costs Rs 1,79,000.', { program: mba, unit: 'total' }),
+    fact('fee', 'Rs 1,79,000', 'The BBA costs Rs 1,79,000.', { program: bba, unit: 'total' }),
+    fact('fee', 'Rs 1,79,000', 'The BBA costs Rs 1,79,000.', { program: elsewhere, unit: 'total' })
   ] };
   claude.answers['A blog'] = claude.answers.Unclear = { facts: [FEE], summary: 'Still summed up.' };
   assert.equal((await readAll()).read, 3);
-  assert.deepEqual((await factsOf(university)).map(f => f.program_id), [programOf('NMIMS Online', 'MBA').id, programOf('NMIMS Online', 'BBA').id]);
+  assert.deepEqual((await factsOf(university)).map(f => f.program_id), [mba, bba]);
   for (const id of others) assert.deepEqual([(await factsOf(id)).length, (await pageRow(id)).summary], [0, 'Still summed up.']);
+});
+
+test('a university\'s page is read again when an Admin changes its list of programs', async () => {
+  const mba = programOf('NMIMS Online', 'MBA').id;
+  const bba = programOf('NMIMS Online', 'BBA').id;
+  const setStatus = (status) => t.query('UPDATE programs SET status = $2 WHERE id = $1', [mba, status]);
+  const university = await addPage('NMIMS', 'The BBA costs Rs 1,20,000.', { type: 'university', program: null });
+  await addPage('NMIMS BBA', FEE_TEXT, { program: 'BBA' });
+  claude.answers.NMIMS = { facts: [fact('fee', 'Rs 1,20,000', 'The BBA costs Rs 1,20,000.', { program: bba, unit: 'total' })] };
+  try {
+    await updateFacts();
+    await setStatus('inactive'); // while Claude is reading
+    assert.deepEqual(await updateFacts(), { ...QUIET, read: 1, sent: 1 }, 'only the BBA page\'s answer still counts');
+    assert.ok(!claude.sent[1][0].params.messages[0].content.includes('. Online MBA\n'));
+    assert.equal((await updateFacts()).read, 1);
+    assert.deepEqual((await factsOf(university)).map(f => [f.program_id, f.normalized_value]), [[bba, '120000']]);
+    assert.deepEqual(await updateFacts(), QUIET);
+  } finally {
+    await setStatus('active');
+  }
+  assert.equal((await updateFacts()).sent, 1);
 });
 
 test('answers are waited for, and a page is read again only when something about it changed', async () => {
@@ -275,16 +301,56 @@ test('a page Claude can\'t read says why, is tried three times and doesn\'t stop
   assert.deepEqual([(await pageRow(ids.Refused)).facts_error, (await pageRow(ids.Refused)).facts_attempts], [null, 0]);
 });
 
-test('an answer that never came is asked for again, without blaming the page', async () => {
+test('an answer that never came is asked for again, but not for ever', async () => {
+  const id = await addPage('NMIMS MBA', FEE_TEXT);
+  claude.answers['NMIMS MBA'] = { type: 'expired' };
+  await updateFacts();
+  for (const sent of [1, 1, 0]) assert.deepEqual(await updateFacts(), { ...QUIET, failed: 1, sent });
+  assert.equal((await pageRow(id)).facts_error, 'Claude couldn\'t read this page: no answer came (expired)');
+  assert.deepEqual(await updateFacts(), QUIET);
+});
+
+test('a batch that\'s gone, or too old for its answers to be kept, is handed over again', async () => {
   const id = await addPage('NMIMS MBA', FEE_TEXT);
   await updateFacts();
-  for (const result of [{ type: 'expired' }, { type: 'errored', error: { type: 'error', error: { type: 'api_error', message: 'Internal server error' } } }]) {
-    claude.answers['NMIMS MBA'] = result;
-    assert.deepEqual(await updateFacts(), { ...QUIET, sent: 1 });
-  }
-  assert.equal((await pageRow(id)).facts_attempts, 0);
-  claude.batches.clear(); // the batch itself is gone
+  claude.batches.clear();
   assert.deepEqual(await updateFacts(), { ...QUIET, sent: 1 });
+  claude.archived = true;
+  assert.deepEqual(await updateFacts(), { ...QUIET, sent: 1 });
+  claude.archived = false;
+  assert.deepEqual(await updateFacts(), { ...QUIET, read: 1 });
+  assert.equal((await pageRow(id)).facts_attempts, 0);
+});
+
+test('at the daily limit no page\'s text is fetched, and while Claude can\'t be asked only one page\'s is', async () => {
+  const long = `${FEE_TEXT} ${'More about the program. '.repeat(400)}`; // about 10 KB
+  const ids = [];
+  for (let i = 0; i < 6; i++) ids.push(await addPage(`Page ${i}`, long));
+
+  config.limits.kbDailyBudgetUsd = 5;
+  await t.query("INSERT INTO kb_usage (step, model, batch, input_tokens) VALUES ('facts', 'claude-haiku-5-5', true, 100000000)"); // $5
+  t.resetStats();
+  assert.match((await updateFacts()).stopped, /spending limit/);
+  assert.ok(t.stats.bytes < 5000, `${t.stats.bytes} bytes`);
+  await t.query('DELETE FROM kb_usage');
+
+  // Claude takes the batch, but the account has run out of credit. No page is blamed for that.
+  for (const i of ids.keys()) claude.answers[`Page ${i}`] = { type: 'errored', error: { type: 'error', error: { type: 'billing_error', message: 'No credit left' } } };
+  assert.equal((await updateFacts()).sent, 6);
+  assert.deepEqual(await updateFacts(), { ...QUIET, stopped: 'Claude couldn\'t be asked for the facts: No credit left' });
+  assert.equal((await pageRow(ids[0])).facts_attempts, 0);
+
+  // Then it takes no batch at all: from here on, one page is tried.
+  claude.error = Object.assign(new Error('No credit left'), { status: 402 });
+  for (let run = 0; run < 2; run++) {
+    assert.match((await updateFacts()).stopped, /No credit left/);
+    assert.equal(claude.asked, 1);
+  }
+
+  claude.error = null;
+  claude.answers = {};
+  assert.equal((await updateFacts()).sent, 1);
+  assert.deepEqual(await updateFacts(), { ...QUIET, read: 1, sent: 5 });
 });
 
 test('Claude not being reachable, or the daily limit, stops it; the pages are still due', async () => {

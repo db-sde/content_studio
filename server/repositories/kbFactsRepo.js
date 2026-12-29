@@ -3,9 +3,17 @@ import { withTransaction } from '../db/pgPool.js';
 
 // The knowledge base's facts (migrations 022 and 023), and which pages Claude still has to read for them.
 
+// The programs a page's facts can be about (the same ones as subjectOf in kb/facts.js): a University page's change
+// when an Admin changes the list.
+const PROGRAMS = `(
+  SELECT string_agg(concat_ws(' ', pr.id, pr.mode, pr.program, pr.specialization), ',' ORDER BY pr.id) FROM programs pr
+  WHERE pr.university_id = p.university_id
+    AND CASE WHEN p.page_type = 'university' THEN pr.status = 'active' AND pr.specialization IS NULL ELSE pr.id = p.program_id END
+)`;
+
 // What a page's facts depend on, as one key: see kb_pages.facts_key. $1 is the instructions' version and the
 // model.
-const KEY = `md5(format('%s:%s:%s:%s:%s:%s', $1::text, p.content_hash, p.page_type, p.university_id, p.program_id, p.label_problem IS NULL))`;
+const KEY = `md5(format('%s:%s:%s:%s:%s:%s', $1::text, p.content_hash, p.page_type, p.university_id, ${PROGRAMS}, p.label_problem IS NULL))`;
 
 // A page's text is put together again from its sections: they leave out only their own (first) heading.
 const PAGE = `
@@ -15,14 +23,19 @@ const PAGE = `
   FROM kb_pages p`;
 
 const MAX_ATTEMPTS = 3;
+const IS_DUE = `p.status IN ('indexed', 'failed') AND p.content_hash IS NOT NULL AND p.facts_key IS DISTINCT FROM ${KEY}
+  AND NOT (p.facts_failed_key IS NOT DISTINCT FROM ${KEY} AND p.facts_attempts >= ${MAX_ATTEMPTS})`;
+
+// Whether any page is, without fetching its text.
+export async function factsAreDue(version) {
+  const db = await getDb();
+  const { rows } = await db.query(`SELECT EXISTS (SELECT FROM kb_pages p WHERE ${IS_DUE}) AS due`, [version]);
+  return rows[0].due;
+}
 
 export async function listPagesDueForFacts(version, limit) {
   const db = await getDb();
-  const { rows } = await db.query(`${PAGE}
-    WHERE p.status IN ('indexed', 'failed') AND p.content_hash IS NOT NULL AND p.facts_key IS DISTINCT FROM ${KEY}
-      AND NOT (p.facts_failed_key IS NOT DISTINCT FROM ${KEY} AND p.facts_attempts >= ${MAX_ATTEMPTS})
-    ORDER BY p.id LIMIT $2
-  `, [version, limit]);
+  const { rows } = await db.query(`${PAGE} WHERE ${IS_DUE} ORDER BY p.id LIMIT $2`, [version, limit]);
   return rows;
 }
 

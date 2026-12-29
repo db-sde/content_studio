@@ -29,7 +29,7 @@ const batches = {
     claude.batch = requests;
     return { id: 'batch-1', processing_status: 'in_progress' };
   },
-  async retrieve(id) { return { id, processing_status: 'ended' }; },
+  async retrieve(id) { return { id, processing_status: 'ended', results_url: `https://claude.test/${id}` }; },
   async results() {
     const lines = claude.batch.map(({ custom_id: id, params }) => {
       const facts = params.messages[0].content.includes(FEE_TEXT) ? [{ type: 'fee', program: 1, quote: FEE_TEXT, value: 'Rs 1,79,000', unit: 'total', year: null }] : [];
@@ -267,6 +267,19 @@ test('approved pages without a document in Drive are taken from Content Studio',
   await t.query("UPDATE drafts SET status = 'senior_review' WHERE id = $1", [AMITY_ID]);
   await syncKnowledgeBase({ full: true });
   assert.deepEqual(await studio(), [[AMITY_ID, 'removed']]);
+});
+
+test('a document that can\'t be opened doesn\'t hide the approved page, until it can be', async () => {
+  google.locked.add('nmims-mba');
+  google.files.get('nmims-mba').parent = 'somewhere else';
+  await addDraft('mba', 'course', { university_id: universityCalled('NMIMS Online').id, university_name: 'NMIMS Online', program_name: 'Online MBA' });
+  const mba = async () => (await pages()).filter(p => [p.drive_file_id, p.draft_id].some(id => ['nmims-mba', 'mba'].includes(id))).map(p => [p.source, p.status]).sort();
+  await syncKnowledgeBase();
+  assert.deepEqual(await mba(), [['drive', 'failed'], ['studio', 'indexed']]);
+
+  google.locked.clear();
+  await syncKnowledgeBase({ full: true });
+  assert.deepEqual(await mba(), [['drive', 'indexed'], ['studio', 'removed']]);
 });
 
 test('a live page that\'s being edited again keeps its old text until it\'s approved', async () => {
