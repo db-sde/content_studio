@@ -10,7 +10,7 @@ import { listUniversities, listAllPrograms } from '../server/repositories/univer
 import { savePageSections } from '../server/repositories/kbRepo.js';
 import { countFacts, listFacts, setFactChecked } from '../server/repositories/kbFactsRepo.js';
 import { cutIntoSections } from '../server/kb/sections.js';
-import { normalizeValue, isStated } from '../server/kb/factValues.js';
+import { normalizeValue, namesSubject, isStated } from '../server/kb/factValues.js';
 import { updateFacts, recheckSources } from '../server/kb/facts.js';
 import { kbBudgetStatus } from '../server/kb/budget.js';
 
@@ -121,6 +121,20 @@ test('a fact has a source only if its sentence is in the page, with its figures'
   for (const [value, quote] of no) assert.equal(isStated({ value, quote }, page), false, `${value} from ${quote}`);
 });
 
+test('an approval or exam mode comes from a sentence that is about it', () => {
+  const yes = [
+    ['exam_mode', 'The exams are conducted through an online proctored platform.'], ['exam_mode', 'Delivered online, with online assessment.'],
+    ['ugc_deb', 'Ugc_status - Entitled'], ['ugc_deb', 'Recognized by the University Grants Commission.'], ['aicte', 'Accredited by the All India Council for Technical Education (AICTE).'],
+    ['fee', 'It costs Rs 1,79,000.']
+  ];
+  const no = [
+    ['exam_mode', 'Mode: Online'], ['exam_mode', 'The course follows a blended learning mode.'], ['exam_mode', null],
+    ['ugc_deb', 'The degree is recognized by employers and government bodies.'], ['aicte', 'Entitled by the UGC.']
+  ];
+  for (const [type, quote] of yes) assert.equal(namesSubject(type, quote), true, `${type} from ${quote}`);
+  for (const [type, quote] of no) assert.equal(namesSubject(type, quote), false, `${type} from ${quote}`);
+});
+
 // ---------------------------------------------------------------- asking Claude
 test('pages are handed over in one batch, each with what it can be about', async () => {
   await addPage('NMIMS MBA', FEE_TEXT);
@@ -132,7 +146,7 @@ test('pages are handed over in one batch, each with what it can be about', async
   const [requests] = claude.sent;
   const { params, custom_id: id } = requests[0];
   assert.match(id, /^\d+-[0-9a-f]{32}$/);
-  assert.deepEqual([params.model, params.output_config.effort, params.output_config.format.type], ['claude-haiku-5-5', 'low', 'json_schema']);
+  assert.deepEqual([params.model, params.output_config.effort, params.output_config.format.type], ['claude-haiku-5-5', 'medium', 'json_schema']);
   assert.ok(params.max_tokens > 0 && !('temperature' in params));
   const about = Object.fromEntries(requests.map(r => [titleOf(r), r.params.messages[0].content]));
   assert.match(about['NMIMS MBA'], /^University: NMIMS Online \(.+\)\nPrograms:\n\d+\. Online MBA\n\n<page>\n[\s\S]*The total program fee is Rs 1,79,000\.\n<\/page>$/m);
@@ -152,6 +166,7 @@ test('what Claude lists is saved with its source, summary and keywords', async (
       fact('naac', 'A++', 'NMIMS has a NAAC A++ grade.', { program: 0, year: 2023 }),
       fact('nirf', '58', 'NMIMS is ranked 58 by NIRF.', { program: 0, unit: 'management' }),
       fact('fee', 'Contact us', 'Contact us.'),
+      fact('exam_mode', 'Online', 'It takes 2 years, or up to 4 years.'),
       fact('eligibility', 'A degree', 'It takes 2 years', { program: 0 })
     ]
   };

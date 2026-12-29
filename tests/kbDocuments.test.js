@@ -249,11 +249,13 @@ test('a document is read as clean text with its headings, lists and tables', asy
   google.files.get('nmims-mba').text = [
     '\uFEFF[Fees	3](#fees)', '', '# **NMIMS Online MBA** {#nmims-online-mba}', '', '![][image1]', '',
     'The fee is Rs 1,79,000 \\- payable in 4 parts\\. See fee\\_details. Ranked \\#45 and \\#46\\.', '', '', '',
-    '## 1\\. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading', '', '# ', picture
+    '## 1\\. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading', '', '# ',
+    '## \\[emi\\_content\\]', '', '## **\\[fee\\_heading,fee\\_plans\\]\\[fee\\_heading\\] MBA Fee Structure**', '', '## \\[2025\\] Dates', picture
   ].join('\r\n');
   assert.equal(await readDocument('nmims-mba'), [
     '# NMIMS Online MBA', '', 'The fee is Rs 1,79,000 - payable in 4 parts. See fee_details. Ranked #45 and #46.', '',
-    '## 1. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading'
+    '## 1. Fees', '', '* EMI available', '', '| Program | Fee |', '| :---- | :---- |', '| MBA | Rs 1,79,000 |', '', '\\# not a heading', '',
+    '## MBA Fee Structure', '', '## [2025] Dates'
   ].join('\n'));
   assert.equal(cleanMarkdown(null), '');
 });

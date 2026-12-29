@@ -69,6 +69,15 @@ const figuresIn = (text) => [
   ...(String(text ?? '').match(/\b[ABC]\+{1,2}/g) || [])
 ];
 
+// "Approved" and "Online" aren't figures that can be looked up in their sentence, so the sentence has to say what
+// they're about: "Mode: Online" is how the course is taught, not how its exams are taken.
+const SUBJECTS = {
+  exam_mode: /\bexam|proctor|assess|evaluat|\btests?\b/i,
+  ugc_deb: /\bugc|\bdeb\b|university grants commission|distance education bureau/i,
+  aicte: /\baicte|council for technical education/i
+};
+export const namesSubject = (type, quote) => !SUBJECTS[type] || SUBJECTS[type].test(String(quote ?? ''));
+
 // Whether the page has the sentence a fact was taken from, and that sentence has the fact's figures: Claude
 // may misread a figure, or put a sentence together that isn't there.
 export function isStated({ value, quote }, pageText) {

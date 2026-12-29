@@ -1,11 +1,13 @@
 // A document's text, ready for the knowledge base. Pure, so it's unit-tested (tests/kbDocuments.test.js).
 
 const PICTURE_DATA = /^\[[^\]]+\]:\s*<?data:.*$/;
+// Content Studio's own field names, which writers put before a heading: "[fee_heading,fee_plans] MBA Fees".
+const FIELD_NAMES = /^(?:\\?\[[a-z]+(?:\\?_[a-z]+)+(?:\s*,\s*[a-z]+(?:\\?_[a-z]+)*)*\\?\]\s*)+/;
 const CONTENTS_LINE = /^\s*(?:[-*+]\s+|\d+[.)]\s+)?\[[^\]]*\]\(#[^)]*\)\s*$/;
 
 // Google's Markdown of a doc, without what only gets in the way of reading and searching it: pictures
-// (which come along as megabytes of data), the table of contents, bold in headings, link targets inside
-// the doc, and backslashes before ordinary punctuation. Headings, lists and tables stay as they are.
+// (which come along as megabytes of data), the table of contents, bold and field names in headings, link
+// targets inside the doc, and backslashes before ordinary punctuation. Headings, lists and tables stay as they are.
 export function cleanMarkdown(markdown) {
   return String(markdown ?? '')
     .replace(/^\uFEFF/, '')
@@ -18,7 +20,7 @@ export function cleanMarkdown(markdown) {
         .replace(/[\u00A0\u202F\u200B]/g, ch => (ch === '\u200B' ? '' : ' '));
       const heading = /^(#{1,6})\s+(.*)$/.exec(text);
       if (heading) {
-        const words = heading[2].replace(/\s*\{#[^}]*\}\s*$/, '').replace(/\*\*|__/g, '').trim();
+        const words = heading[2].replace(/\s*\{#[^}]*\}\s*$/, '').replace(/\*\*|__/g, '').trim().replace(FIELD_NAMES, '');
         text = words ? `${heading[1]} ${words}` : '';
       }
       // "\#" at the start of a line and "\|" keep theirs: without it they'd become a heading or a table cell.
