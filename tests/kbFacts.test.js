@@ -430,3 +430,28 @@ test('pages that disagree are in conflict, until they agree or a person accepts 
   await t.query("UPDATE kb_pages SET status = 'removed' WHERE id = $1", [course]);
   assert.equal((await countFacts()).conflicts, 0);
 });
+
+test('specializations may cost different amounts, but not something else than their course\'s page says', async () => {
+  const say = async (title, value, years, options) => {
+    await addPage(title, `The total fee is ${value}. It takes ${years}.`, options);
+    claude.answers[title] = { facts: [
+      fact('fee', value, `The total fee is ${value}.`, { unit: 'total' }), fact('duration', years, `It takes ${years}.`)
+    ] };
+  };
+  const inConflict = async () => (await listFacts({ toLookAt: true })).map(f => [f.pageTitle, f.type]);
+  await say('NMIMS MBA Finance', 'Rs 1,99,000', '2 years', { specialization: 'Financial Management' });
+  await say('NMIMS MBA Marketing', 'Rs 2,40,000', '2 years', { specialization: 'Marketing Management' });
+  await readAll();
+  assert.deepEqual(await inConflict(), []);
+
+  // Two pages about the same specialization do have to agree, and how long it takes is the same for all of them.
+  await say('NMIMS MBA Finance (new)', 'Rs 2,10,000', '3 years', { specialization: 'Financial Management' });
+  await readAll();
+  assert.deepEqual((await inConflict()).filter(([, type]) => type === 'fee'), [['NMIMS MBA Finance', 'fee'], ['NMIMS MBA Finance (new)', 'fee']]);
+  assert.equal((await inConflict()).filter(([, type]) => type === 'duration').length, 3);
+
+  await t.query("UPDATE kb_pages SET status = 'removed' WHERE title = 'NMIMS MBA Finance (new)'");
+  await say('NMIMS MBA', 'Rs 1,99,000', '2 years');
+  await readAll();
+  assert.deepEqual(await inConflict(), [['NMIMS MBA Marketing', 'fee'], ['NMIMS MBA', 'fee']]);
+});
