@@ -14,7 +14,9 @@ import { __clearWordPressCachesForTests } from '../server/integrations/wordpress
 import { __setClientForTests as setAnthropicClient } from '../server/ai/providers/anthropicProvider.js';
 import { listUniversities } from '../server/repositories/universitiesRepo.js';
 import { isoAfter } from '../server/utils/time.js';
+import { runSyncJob } from '../server/kb/job.js';
 import { startKnowledgeBaseLoop, syncKnowledgeBase } from '../server/kb/sync.js';
+import { saveSyncWish } from '../server/repositories/kbRepo.js';
 import { draftToMarkdown } from '../server/kb/studioPages.js';
 import { schemas } from '../src/config/schemas.js';
 
@@ -90,9 +92,10 @@ beforeEach(async () => {
   await t.query('DELETE FROM drafts');
   await t.query(`
     UPDATE kb_state SET drive_page_token = NULL, last_synced_at = NULL, last_full_check_at = NULL, last_error = NULL, list_problems = NULL,
-      locked_by = NULL, locked_until = NULL, facts_batch_id = NULL
+      locked_by = NULL, locked_until = NULL, facts_batch_id = NULL, full_sync_asked_at = NULL, published_draft_ids = '{}', facts_one_page_first = false
   `);
   google.reset();
+  config.knowledgeBase.syncedByJob = false;
   gemini.requests = [];
   Object.assign(claude, { batch: [], error: null });
   Object.assign(wordpress, { posts: [], down: false });
@@ -102,6 +105,8 @@ beforeEach(async () => {
 
 const addCourse = (id, course, title, text) => google.addPage(id, { scope: 'NMIMS', course, title, parent: 'courses', text });
 const OK = { busy: false, problem: null };
+// As when an Admin asks for a sync.
+const fullSync = async () => { await saveSyncWish({ full: true }); return syncKnowledgeBase(); };
 const state = async () => (await t.query('SELECT * FROM kb_state')).rows[0];
 const pages = async () => (await t.query('SELECT * FROM kb_pages ORDER BY id')).rows;
 const pageCalled = async (title) => (await pages()).find(p => p.title === title);
@@ -215,15 +220,16 @@ test('a document that can\'t be read waits its turn, unless the Admin asks for a
   google.files.get('nmims-mba').text = FEE_TEXT;
   await syncKnowledgeBase();
   assert.deepEqual(docsRead(), []);
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.deepEqual(docsRead(), ['nmims-mba']);
   assert.equal((await pageCalled('NMIMS Online MBA program')).status, 'indexed');
 });
 
 test('only one server syncs at a time, and one that was stopped halfway doesn\'t block it for long', async () => {
   await t.query('UPDATE kb_state SET locked_by = $1, locked_until = $2', ['another server', isoAfter(60000)]);
-  assert.deepEqual(await syncKnowledgeBase(), { busy: true, problem: null });
+  assert.deepEqual(await fullSync(), { busy: true, problem: null });
   assert.deepEqual(google.calls, []);
+  assert.ok((await state()).full_sync_asked_at, 'what was asked for is still to be done');
   await t.query('UPDATE kb_state SET locked_until = $1', [isoAfter(-1000)]);
   assert.deepEqual(await syncKnowledgeBase(), OK);
   assert.equal((await state()).locked_by, null);
@@ -265,7 +271,7 @@ test('approved pages without a document in Drive are taken from Content Studio',
 
   // Sent back before it ever went live, it's no longer a finished page.
   await t.query("UPDATE drafts SET status = 'senior_review' WHERE id = $1", [AMITY_ID]);
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.deepEqual(await studio(), [[AMITY_ID, 'removed']]);
 });
 
@@ -278,7 +284,7 @@ test('a document that can\'t be opened doesn\'t hide the approved page, until it
   assert.deepEqual(await mba(), [['drive', 'failed'], ['studio', 'indexed']]);
 
   google.locked.clear();
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.deepEqual(await mba(), [['drive', 'indexed'], ['studio', 'removed']]);
 });
 
@@ -289,10 +295,10 @@ test('a live page that\'s being edited again keeps its old text until it\'s appr
   const text = async () => textOf(await pageCalled('Amity University Online'));
 
   await edit('senior_review', '<p>Half a sentence</p>', '2026-12-02T10:00:00Z');
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.match(await text(), /in Noida/);
   await edit('approved', '<p>Amity has 12 campuses.</p>', '2026-12-03T10:00:00Z');
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.match(await text(), /12 campuses/);
 });
 
@@ -313,11 +319,11 @@ test('WordPress says which pages are live, whoever published them', async () => 
 
   // WordPress being down isn't proof that a page is gone; not being in its list is.
   wordpress.down = true;
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.equal(Object.keys(await live()).length, 3);
   wordpress.down = false;
   wordpress.posts = wordpress.posts.filter(p => p.type !== 'posts');
-  await syncKnowledgeBase({ full: true });
+  await fullSync();
   assert.deepEqual(await live(), { 'nmims-mba': 'https://site.test/nmims-mba/' });
 });
 
@@ -333,8 +339,81 @@ test('a page is taken in as soon as it\'s published', async () => {
   assert.ok(google.calls.every(path => path === '/drive/changes'), 'the documents weren\'t compared for it');
 });
 
-// ---------------------------------------------------------------- the Admin's screen
+// ---------------------------------------------------------------- the job at Google
 const overview = async () => (await t.api(admin, 'GET', '/api/knowledge-base')).body;
+
+test('when a job does the syncs, the app never asks Google anything: it leaves word for the job', async () => {
+  config.knowledgeBase.syncedByJob = true;
+  assert.equal(startKnowledgeBaseLoop(), false);
+  assert.equal(await runSyncJob(), 'Synced.');
+
+  // A page is published: the next run takes it in, without comparing the documents.
+  google.calls = [];
+  await addDraft(AMITY_ID, 'university', amity());
+  const { status, body } = await t.api(admin, 'POST', `/api/drafts/${AMITY_ID}/publish-to-wordpress`);
+  assert.equal(status, 200, JSON.stringify(body));
+  await saveSyncWish({ draftId: AMITY_ID }); // published twice, it's still one page
+  assert.deepEqual([google.calls, (await state()).published_draft_ids, (await overview()).asked], [[], [AMITY_ID], false]);
+  assert.equal(await runSyncJob(), 'Synced.');
+  assert.deepEqual(google.calls, ['/drive/changes']);
+  const page = await pageCalled('Amity University Online');
+  assert.deepEqual([page.status, page.wp_url], ['indexed', body.draft.wordpress_url]);
+
+  // "Sync now": the next run compares everything.
+  google.edit('nmims-mba', { text: '# NMIMS Online MBA\n\nNew text.' }, { noticed: false });
+  google.calls = [];
+  const answer = await t.api(admin, 'POST', '/api/knowledge-base/sync', {});
+  assert.deepEqual([answer.status, answer.body.syncing, answer.body.asked, google.calls], [202, false, true, []]);
+  assert.equal(await runSyncJob(), 'Synced.');
+  assert.deepEqual(docsRead(), ['nmims-mba']);
+  assert.equal((await overview()).asked, false);
+  assert.deepEqual((await state()).published_draft_ids, []);
+});
+
+test('the job says what happened, and leaves changing the database to the app', async () => {
+  await t.query('UPDATE kb_state SET locked_by = $1, locked_until = $2', ['another run', isoAfter(60000)]);
+  assert.equal(await runSyncJob(), 'Another sync is still running.');
+  await t.query('UPDATE kb_state SET locked_until = NULL');
+
+  const newest = (await t.query('DELETE FROM schema_migrations WHERE filename = (SELECT max(filename) FROM schema_migrations) RETURNING filename')).rows[0].filename;
+  assert.match(await runSyncJob(), new RegExp(`hasn't made the database ready for this version yet \\(${newest}\\)`));
+  assert.deepEqual([google.calls, (await t.query('SELECT 1 FROM schema_migrations WHERE filename = $1', [newest])).rows], [[], []]);
+  await t.query('INSERT INTO schema_migrations (filename) VALUES ($1)', [newest]);
+
+  wordpress.down = true;
+  assert.match(await runSyncJob(), /^Synced, with a problem: WordPress didn't say which pages are live/);
+  config.gemini.apiKey = '';
+  await assert.rejects(runSyncJob(), /The knowledge base is off/);
+});
+
+test('a sync that was asked for and went wrong is done again at the next run', async () => {
+  await syncKnowledgeBase();
+  wordpress.down = true;
+  assert.match((await fullSync()).problem, /asked again at the next sync/);
+  wordpress.down = false;
+  wordpress.add('course', 'NMIMS Online MBA', 'https://site.test/nmims-mba/');
+  assert.deepEqual(await syncKnowledgeBase(), OK);
+  assert.equal((await pageCalled('NMIMS Online MBA program')).wp_url, 'https://site.test/nmims-mba/');
+  google.calls = [];
+  await syncKnowledgeBase();
+  assert.deepEqual(google.calls, ['/drive/changes']);
+});
+
+test('a job that no longer runs, or stopped halfway, is noticed', async () => {
+  await syncKnowledgeBase();
+  await t.query('UPDATE kb_state SET last_synced_at = $1', [isoAfter(-4 * HOUR)]);
+  assert.equal((await overview()).problem, null); // the app does it itself, and may have been asleep
+  config.knowledgeBase.syncedByJob = true;
+  assert.match((await overview()).problem, /hasn't run for over 3 hours/);
+  await t.query('UPDATE kb_state SET last_synced_at = $1', [isoAfter(-HOUR)]);
+  assert.equal((await overview()).problem, null);
+  await t.query('UPDATE kb_state SET locked_by = $1, locked_until = $2', ['a run', isoAfter(60000)]);
+  assert.equal((await overview()).problem, null);
+  await t.query('UPDATE kb_state SET locked_until = $1', [isoAfter(-1000)]);
+  assert.match((await overview()).problem, /stopped halfway/);
+});
+
+// ---------------------------------------------------------------- the Admin's screen
 
 test('the screen shows what was read, what couldn\'t be, and the facts', async () => {
   google.files.get('nmims-bba').text = '';
@@ -356,7 +435,7 @@ test('the screen shows what was read, what couldn\'t be, and the facts', async (
     id: 0, title: 'NMIMS Online BBA program', pageType: 'course', driveFileId: 'nmims-bba', draftId: null, reason: 'The doc is empty.'
   });
   assert.deepEqual(rest, {
-    configured: true, syncing: false, problem: null, readingFacts: false,
+    configured: true, syncing: false, asked: false, problem: null, readingFacts: false,
     lockedFolders: [{ pageType: 'blog', id: 'blogs' }],
     leftOut: [{ title: 'A row without a link', reason: 'The content sheet has no link for it.' }],
     facts: { total: 1, checked: 0, noSource: 0, conflicts: 0 }

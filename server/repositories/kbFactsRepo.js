@@ -45,15 +45,16 @@ export async function getPageForFacts(version, pageId) {
   return rows[0] || null;
 }
 
-export async function getFactsBatchId() {
+// `batchId`: the batch Claude is answering, or null. `onePageFirst`: see facts.js.
+export async function getFactsState() {
   const db = await getDb();
-  const { rows } = await db.query('SELECT facts_batch_id FROM kb_state WHERE id = 1');
-  return rows[0]?.facts_batch_id || null;
+  const { rows } = await db.query('SELECT facts_batch_id AS "batchId", facts_one_page_first AS "onePageFirst" FROM kb_state WHERE id = 1');
+  return rows[0];
 }
 
-export async function setFactsBatchId(batchId) {
+export async function saveFactsState({ batchId, onePageFirst }) {
   const db = await getDb();
-  await db.query('UPDATE kb_state SET facts_batch_id = $1 WHERE id = 1', [batchId]);
+  await db.query('UPDATE kb_state SET facts_batch_id = $1, facts_one_page_first = $2 WHERE id = 1', [batchId, onePageFirst]);
 }
 
 export async function listFactsOfPage(pageId) {

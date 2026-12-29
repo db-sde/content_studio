@@ -1,12 +1,16 @@
 // Keeps the knowledge base up to date by itself. Every 15 minutes it asks Google Drive whether anything changed,
 // and reads the documents that did. Once a day it compares everything, in case Drive left a change out, along
-// with the pages made in Content Studio and which pages are live. A page published from here is read right away.
+// with the pages made in Content Studio and which pages are live. A page published from here starts a sync.
 //
 // A run has several parts, and one that goes wrong doesn't stop the others: what it was is shown to the Admin,
 // and the next run tries again.
+//
+// Either the app does this itself, or a job at Google does (job.js) and the app only leaves word in the database of
+// what it's asked for (KB_SYNC_JOB).
 import crypto from 'node:crypto';
+import { config } from '../config.js';
 import { countChanges, getChangesToken } from '../integrations/googleDrive.js';
-import { takeSyncLease, renewSyncLease, endSync, saveDriveCheck, retryFailedPages } from '../repositories/kbRepo.js';
+import { saveSyncWish, takeSyncLease, renewSyncLease, endSync, saveDriveCheck, retryFailedPages } from '../repositories/kbRepo.js';
 import { isoAfter } from '../utils/time.js';
 import { knowledgeBaseConfigured, syncDocumentList } from './documents.js';
 import { explainError } from './errors.js';
@@ -27,8 +31,6 @@ const SHOWN_ROWS = 50;
 const thisServer = crypto.randomUUID();
 let running = null; // the sync that's under way
 let again = false; // asked for while one was
-let fullWanted = false;
-const published = new Set(); // drafts that went live since the last run
 
 // Null when Drive no longer takes the token: then everything has to be compared.
 async function changesSince(pageToken) {
@@ -67,20 +69,15 @@ async function runOnce() {
   };
   let fullCheckDone = false;
   try {
-    const retry = fullWanted;
-    const full = fullWanted || !state.lastFullCheckAt || state.lastFullCheckAt < isoAfter(-FULL_CHECK_EVERY_MS);
-    const justPublished = [...published];
-    fullWanted = false;
-    published.clear();
-
+    const full = state.fullAsked || !state.lastFullCheckAt || state.lastFullCheckAt < isoAfter(-FULL_CHECK_EVERY_MS);
     await part('checking Google Drive', () => checkDrive(full ? null : state.pageToken));
-    for (const draftId of full ? [null] : justPublished) {
+    for (const draftId of full ? [null] : state.publishedDraftIds) {
       await part('reading the pages made in Content Studio', () => syncStudioPages(draftId));
       await part('checking which pages are live', () => updateLivePages(draftId));
     }
     fullCheckDone = full && !problems.size;
 
-    if (retry) await part('trying failed pages again', retryFailedPages);
+    if (state.fullAsked) await part('trying failed pages again', retryFailedPages);
     await part('reading pages', indexDuePages);
     await part('reading facts', updateFacts);
   } finally {
@@ -90,11 +87,9 @@ async function runOnce() {
   return { busy: false, problem: [...problems].join(' ') || null };
 }
 
-// Brings the knowledge base up to date. `full`: compare everything, and try the pages that failed again. Asked
-// for while a sync is under way, it runs once more after that one. Returns { busy, problem }: `busy` when
-// another server is at it.
-export function syncKnowledgeBase({ full = false } = {}) {
-  fullWanted ||= full;
+// Brings the knowledge base up to date, with whatever was asked for (askForSync). Called while a sync is under way,
+// it runs once more after that one. Returns { busy, problem }: `busy` when another server is at it.
+export function syncKnowledgeBase() {
   if (running) {
     again = true;
     return running;
@@ -116,21 +111,21 @@ export function syncKnowledgeBase({ full = false } = {}) {
 
 export const syncUnderWay = () => running !== null;
 
-// The same, without waiting for it.
-export function startSync(options) {
-  syncKnowledgeBase(options).catch(e => console.error('[kb] sync:', e));
+// Asks for a sync (saveSyncWish says for what) without waiting for it. When a job does them, it's the job's next one.
+export async function askForSync(wish) {
+  await saveSyncWish(wish);
+  if (!config.knowledgeBase.syncedByJob) syncKnowledgeBase().catch(e => console.error('[kb] sync:', e));
 }
 
 // Takes in a page that was published just now. Publishing doesn't wait for it, and never fails because of it.
 export function readPublishedPage(draftId) {
   if (!knowledgeBaseConfigured()) return;
-  published.add(draftId);
-  startSync();
+  askForSync({ draftId }).catch(e => console.error('[kb] couldn\'t ask for a sync:', e));
 }
 
-// Returns whether the knowledge base is on.
+// Returns whether this server keeps the knowledge base up to date.
 export function startKnowledgeBaseLoop() {
-  if (!knowledgeBaseConfigured()) return false;
+  if (!knowledgeBaseConfigured() || config.knowledgeBase.syncedByJob) return false;
   const run = async () => {
     let wait = EVERY_MS;
     try {
