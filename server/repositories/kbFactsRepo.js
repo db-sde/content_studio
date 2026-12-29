@@ -126,8 +126,9 @@ export async function setFactChecked(id, userId) {
 // Every fact with its status:
 //   no_source: the page doesn't have the sentence it was taken from, or that sentence has another figure
 //   conflict: another page says something else about the same thing. A specialization's page is compared with
-//     its course's and the other specializations'. Two pages agree when they have a value in common (a page may
-//     give one fee per specialization), and a difference that a person has checked on both pages is accepted.
+//     its course's and the other specializations', but for fees only with its course's: one specialization often
+//     costs more than another. Two pages agree when they have a value in common (a page may give one fee per
+//     specialization), and a difference that a person has checked on both pages is accepted.
 //     A rank without a year agrees with a page that has it for any year. Eligibility and placements are
 //     sentences, too different in wording to compare.
 //   matches: none of these.
@@ -139,7 +140,7 @@ const WITH_STATUS = `
     FROM kb_facts f JOIN kb_pages p ON p.id = f.source_page_id LEFT JOIN programs pr ON pr.id = f.program_id
     WHERE p.status NOT IN ('removed', 'skipped')
   ), stated AS (
-    SELECT subject, fact_type, unit_or_period, of_year, source_page_id,
+    SELECT subject, fact_type, unit_or_period, of_year, source_page_id, max(specialization) AS specialization,
       array_agg(DISTINCT normalized_value) AS stated_values, bool_and(checked_at IS NOT NULL) AS checked
     FROM facts WHERE quote_found AND fact_type NOT IN ('eligibility', 'placement') GROUP BY 1, 2, 3, 4, 5
   ), any_year AS (
@@ -151,7 +152,8 @@ const WITH_STATUS = `
     JOIN stated b USING (subject, fact_type, unit_or_period)
     JOIN any_year aa ON (aa.subject, aa.fact_type, aa.unit_or_period, aa.source_page_id) = (a.subject, a.fact_type, a.unit_or_period, a.source_page_id)
     JOIN any_year bb ON (bb.subject, bb.fact_type, bb.unit_or_period, bb.source_page_id) = (b.subject, b.fact_type, b.unit_or_period, b.source_page_id)
-    WHERE a.source_page_id <> b.source_page_id AND NOT (a.checked AND b.checked) AND CASE
+    WHERE a.source_page_id <> b.source_page_id AND NOT (a.checked AND b.checked)
+      AND (a.fact_type <> 'fee' OR a.specialization IS NULL OR b.specialization IS NULL OR a.specialization = b.specialization) AND CASE
       WHEN a.of_year = b.of_year THEN NOT a.stated_values && b.stated_values
       WHEN a.of_year = 0 THEN NOT a.stated_values && bb.all_values
       WHEN b.of_year = 0 THEN NOT b.stated_values && aa.all_values
