@@ -12,7 +12,7 @@ import { config } from '../config.js';
 import { submitBatch, batchStatus, batchAnswers } from '../ai/providers/anthropicProvider.js';
 import { recordKbUsage } from '../repositories/kbRepo.js';
 import {
-  factsAreDue, listPagesDueForFacts, getPageForFacts, getFactsBatchId, setFactsBatchId, listFactsOfPage, savePageFacts, markFactsFailed, setQuotesFound
+  factsAreDue, listPagesDueForFacts, getPageForFacts, getFactsState, saveFactsState, listFactsOfPage, savePageFacts, markFactsFailed, setQuotesFound
 } from '../repositories/kbFactsRepo.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
 import { kbBudgetStatus } from './budget.js';
@@ -22,10 +22,6 @@ import { FACT_TYPES, normalizeValue, namesSubject, isStated, sameSentence } from
 // One batch at a time, and not a large one: what it costs is only known once it's answered, so this is how
 // far the daily limit can be overshot.
 const PAGES_PER_BATCH = 200;
-// Claude couldn't be asked the last time (no credit, a wrong key, an outage): one page goes first, to see whether
-// it can again. Handing over a full batch means fetching all its text, which the database's transfer quota counts,
-// and this is tried every 15 minutes.
-let onePageFirst = false;
 // Includes Claude's thinking. A page with 40 facts takes about 5,000.
 const MAX_TOKENS = 16000;
 // Counts up when the instructions or the answer's form change, so that every page is read again.
@@ -240,23 +236,25 @@ function explain(e) {
 // Saves the answers that have come in, then hands over the next pages. Returns { read, failed, sent, waiting,
 // stopped }: `sent` pages were handed over now, `waiting` says a batch is still being answered, and `stopped`
 // says why nothing more could be done (Claude can't be reached, or the budget); it's null when all is well.
+//
+// While Claude can't be asked (no credit, a wrong key, an outage), one page goes first the next time, to see whether
+// it can again. Handing over a full batch means fetching all its text, which the database's transfer quota counts,
+// and this is tried every 15 minutes. It's kept in the database: each try may be a new process (job.js).
 export async function updateFacts() {
   const result = { read: 0, failed: 0, sent: 0, waiting: false, stopped: null };
   // Most runs find nothing to do, and then don't need the lists.
   let loading = null;
   const getLists = () => (loading ||= Promise.all([listUniversities(), listAllPrograms()]).then(([universities, programs]) => ({ universities, programs })));
   try {
-    const batchId = await getFactsBatchId();
+    let { batchId, onePageFirst } = await getFactsState();
     if (batchId) {
       const status = await batchStatus(batchId);
       if (status === 'working') return { ...result, waiting: true };
       // The pages of a batch that's gone are still due.
       if (status === 'ended') await collectAnswers(batchId, await getLists(), result);
-      await setFactsBatchId(null);
-      if (result.stopped) {
-        onePageFirst = true;
-        return result;
-      }
+      onePageFirst = !!result.stopped;
+      await saveFactsState({ batchId: null, onePageFirst });
+      if (result.stopped) return result;
     }
 
     if (!await factsAreDue(version())) return result;
@@ -267,12 +265,13 @@ export async function updateFacts() {
     }
     const lists = await getLists();
     const pages = await listPagesDueForFacts(version(), onePageFirst ? 1 : PAGES_PER_BATCH);
-    onePageFirst = true;
-    await setFactsBatchId(await submitBatch(pages.map(page => ({
+    // Until Claude has taken them.
+    if (!onePageFirst) await saveFactsState({ batchId: null, onePageFirst: true });
+    batchId = await submitBatch(pages.map(page => ({
       id: requestId(page), model: config.knowledgeBase.model, system: INSTRUCTIONS, prompt: promptFor(page, subjectOf(page, lists)),
       schema: ANSWER, effort: 'medium', maxTokens: MAX_TOKENS
-    }))));
-    onePageFirst = false;
+    })));
+    await saveFactsState({ batchId, onePageFirst: false });
     result.sent = pages.length;
   } catch (e) {
     console.error('[kb] facts:', e);

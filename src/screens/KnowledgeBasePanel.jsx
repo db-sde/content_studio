@@ -274,12 +274,12 @@ export const KnowledgeBasePanel = ({ onOpenDraft }) => {
         {kb?.configured && (
           <div className="flex items-center gap-3">
             <span className="text-xs text-muted" role="status">
-              {kb.syncing ? 'Syncing…' : kb.lastSyncedAt ? `Last synced ${timeAgo(kb.lastSyncedAt)}` : 'Not synced yet'}
+              {kb.syncing ? 'Syncing…' : kb.asked ? 'Sync asked for, usually starts within 15 minutes' : kb.lastSyncedAt ? `Last synced ${timeAgo(kb.lastSyncedAt)}` : 'Not synced yet'}
             </span>
             <button
               type="button"
               onClick={sync}
-              disabled={kb.syncing}
+              disabled={kb.syncing || kb.asked}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border-strong bg-white text-xs font-bold text-navy hover:border-navy disabled:opacity-50"
             >
               <RotateCw className={`w-3.5 h-3.5 ${kb.syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -321,7 +321,7 @@ export const KnowledgeBasePanel = ({ onOpenDraft }) => {
                 <h2 className="text-sm font-bold text-navy mb-2">How it stays up to date</h2>
                 <p className="text-xs text-muted leading-relaxed">
                   Content Studio reads the docs in your content sheet and Drive folders. When a doc changes, only that doc is read again, usually within 15 minutes.
-                  Pages that have no doc, like most University pages, are taken from Content Studio once they&apos;re approved. A page is added when you publish it.
+                  Pages that have no doc, like most University pages, are taken from Content Studio once they&apos;re approved. A page you publish is added too, usually within 15 minutes.
                 </p>
               </section>
             </div>

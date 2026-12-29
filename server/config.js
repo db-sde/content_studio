@@ -60,15 +60,17 @@ export const config = {
   },
 
   // The knowledge base (server/kb/): the team's Google Docs, read with a Google service account that can
-  // only view them. Off unless these two and the Gemini key are set. Who it signs in as isn't set here:
-  // Google's library finds that through GOOGLE_APPLICATION_CREDENTIALS, which Render fills in.
+  // only view them. Off unless these two and the Gemini key are set. Who it signs in as isn't set here: at Google
+  // the job runs as that account, and elsewhere Google's library looks at GOOGLE_APPLICATION_CREDENTIALS.
   knowledgeBase: {
     // The content sheet, whose "University Course Map" tab says what each document is.
     sheetId: (process.env.KB_SHEET_ID || '').trim(),
     // The content folders, each with the type of page kept in it.
     folders: foldersFromEnv('KB_FOLDERS'),
     // The Claude model that lists each page's facts. Changing it means every page is read again.
-    model: process.env.KB_MODEL || 'claude-haiku-5-5'
+    model: process.env.KB_MODEL || 'claude-haiku-5-5',
+    // The sync runs as a job at Google (cloud/kb-sync/), so this server leaves it alone and never signs in to Google.
+    syncedByJob: (process.env.KB_SYNC_JOB || '').trim().toLowerCase() === 'true'
   },
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',

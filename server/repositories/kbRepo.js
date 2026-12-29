@@ -1,7 +1,7 @@
 import { getDb } from '../db/index.js';
 import { withTransaction } from '../db/pgPool.js';
 
-// The knowledge base's pages, sections, sync and usage (migrations 022 to 024). Its facts are in kbFactsRepo.js.
+// The knowledge base's pages, sections, sync and usage (migrations 022 to 025). Its facts are in kbFactsRepo.js.
 
 // A document is read again when it's new or back again, was edited or renamed, or is now labelled as
 // something else.
@@ -193,13 +193,29 @@ export async function saveLivePages(pages) {
 
 // ---------------------------------------------------------------- the sync
 
+// Leaves word for the next sync, whichever server runs it. `full`: compare everything, and try the pages that
+// failed again. `draftId`: this draft was published just now.
+export async function saveSyncWish({ full = false, draftId = null }) {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_state SET full_sync_asked_at = CASE WHEN $1::boolean THEN iso_now() ELSE full_sync_asked_at END,
+      published_draft_ids = CASE WHEN $2::text IS NULL THEN published_draft_ids ELSE array_append(array_remove(published_draft_ids, $2::text), $2::text) END
+    WHERE id = 1
+  `, [full, draftId]);
+}
+
 // Only one server syncs at a time: the one whose name is on the row, until `until`. Returns how far the last
-// sync got, or null when another one is at it.
+// sync got and what was asked for since, which is this sync's to do now; or null when another one is at it. A full
+// sync that was asked for counts as due until one has succeeded (endSync).
 export async function takeSyncLease(owner, until) {
   const db = await getDb();
   const { rows } = await db.query(`
-    UPDATE kb_state SET locked_by = $1, locked_until = $2 WHERE id = 1 AND (locked_until IS NULL OR locked_until < iso_now())
-    RETURNING drive_page_token AS "pageToken", last_full_check_at AS "lastFullCheckAt"
+    WITH before AS (SELECT * FROM kb_state WHERE id = 1 AND (locked_until IS NULL OR locked_until < iso_now()) FOR UPDATE)
+    UPDATE kb_state s SET locked_by = $1, locked_until = $2, full_sync_asked_at = NULL, published_draft_ids = '{}',
+      last_full_check_at = CASE WHEN before.full_sync_asked_at IS NULL THEN before.last_full_check_at END
+    FROM before WHERE s.id = before.id
+    RETURNING before.drive_page_token AS "pageToken", before.last_full_check_at AS "lastFullCheckAt",
+      before.full_sync_asked_at IS NOT NULL AS "fullAsked", before.published_draft_ids AS "publishedDraftIds"
   `, [owner, until]);
   return rows[0] || null;
 }
@@ -244,7 +260,8 @@ export async function getSyncState() {
   const db = await getDb();
   const { rows } = await db.query(`
     SELECT last_synced_at AS "lastSyncedAt", last_error AS problem, list_problems AS "listProblems",
-      coalesce(locked_until > iso_now(), false) AS syncing, facts_batch_id IS NOT NULL AS "readingFacts"
+      coalesce(locked_until > iso_now(), false) AS syncing, full_sync_asked_at IS NOT NULL AS asked,
+      coalesce(locked_until <= iso_now(), false) AS "stoppedHalfway", facts_batch_id IS NOT NULL AS "readingFacts"
     FROM kb_state WHERE id = 1
   `);
   const { listProblems, ...state } = rows[0];

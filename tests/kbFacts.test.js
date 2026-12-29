@@ -60,7 +60,7 @@ const kbDailyBudgetUsd = config.limits.kbDailyBudgetUsd;
 beforeEach(async () => {
   await t.query('DELETE FROM kb_pages');
   await t.query('DELETE FROM kb_usage');
-  await t.query('UPDATE kb_state SET facts_batch_id = NULL');
+  await t.query('UPDATE kb_state SET facts_batch_id = NULL, facts_one_page_first = false');
   Object.assign(claude, { sent: [], answers: {}, busy: false, error: null, archived: false });
   claude.batches.clear();
   config.limits.kbDailyBudgetUsd = kbDailyBudgetUsd;

@@ -38,3 +38,6 @@ image_pipeline/media
 # test caches
 .pytest_cache/
 image_pipeline/.pytest_cache/
+
+# The sync job's settings: which Google project, sheet and folders (cloud/kb-sync/settings.example.env)
+cloud/kb-sync/settings.env

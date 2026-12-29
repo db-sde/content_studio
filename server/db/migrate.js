@@ -5,6 +5,13 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MIGRATIONS_DIR = path.join(__dirname, 'migrations_pg');
 
+// The migrations_pg/*.sql not yet applied, in filename order.
+export async function listPendingMigrations(pool) {
+  const { rows } = await pool.query('SELECT filename FROM schema_migrations');
+  const applied = new Set(rows.map(row => row.filename));
+  return fs.readdirSync(MIGRATIONS_DIR).filter(f => f.endsWith('.sql') && !applied.has(f)).sort();
+}
+
 // Applies any migrations_pg/*.sql not yet recorded in schema_migrations, in filename order, each
 // inside its own transaction. Stops hard on the first failure — no partial application.
 export async function runMigrations(pool) {
@@ -19,17 +26,7 @@ export async function runMigrations(pool) {
     );
   `);
 
-  const { rows } = await pool.query('SELECT filename FROM schema_migrations');
-  const applied = new Set(rows.map(row => row.filename));
-
-  const filenames = fs.readdirSync(MIGRATIONS_DIR)
-    .filter(f => f.endsWith('.sql'))
-    .sort();
-
-  const pending = filenames.filter(f => !applied.has(f));
-  if (pending.length === 0) return;
-
-  for (const filename of pending) {
+  for (const filename of await listPendingMigrations(pool)) {
     const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, filename), 'utf8');
     const client = await pool.connect();
     try {
