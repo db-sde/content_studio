@@ -17,7 +17,7 @@ import {
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
 import { kbBudgetStatus } from './budget.js';
 import { OUR_FAULT, explainError } from './errors.js';
-import { FACT_TYPES, normalizeValue, isStated, sameSentence } from './factValues.js';
+import { FACT_TYPES, normalizeValue, namesSubject, isStated, sameSentence } from './factValues.js';
 
 // One batch at a time, and not a large one: what it costs is only known once it's answered, so this is how
 // far the daily limit can be overshot.
@@ -29,7 +29,7 @@ let onePageFirst = false;
 // Includes Claude's thinking. A page with 40 facts takes about 5,000.
 const MAX_TOKENS = 16000;
 // Counts up when the instructions or the answer's form change, so that every page is read again.
-const INSTRUCTIONS_VERSION = 1;
+const INSTRUCTIONS_VERSION = 3;
 const version = () => `${INSTRUCTIONS_VERSION}:${config.knowledgeBase.model}`;
 
 const PAGES_WITH_FACTS = ['university', 'course', 'specialization'];
@@ -51,23 +51,23 @@ Only list facts about the university and the programs named above the page. Page
 For each fact:
 - type: one of the types below.
 - program: the number of the program it's about, from the list above the page, or 0 for the whole university.
-- quote: the one sentence, heading or table row that states it, copied word for word. Don't shorten it, join sentences or correct anything, even an obvious mistake.
+- quote: the one sentence, heading or table row that states it, copied word for word. Don't shorten it, join sentences, put anything in front of it or correct anything, even an obvious mistake. If a fact is spread over two sentences, list it as two facts.
 - value: only the figure or answer, written the way the quote has it.
 - unit: as the type says, otherwise "none".
 - year: the year the page gives for a NAAC grade, NIRF rank or placement figure, otherwise null.
 
 Types:
-- fee: what the program costs in tuition. The unit is "total" for the whole program, "upfront" for the whole program when paid in one go (only if the page gives that as a separate amount), "per year" or "per semester", and "none" if the page doesn't say. Leave out EMI amounts, application, registration and exam fees, discounts, scholarships and "starting from" amounts.
-- duration: how long the program normally takes. The longest time allowed to finish it is a separate fact with the unit "maximum".
+- fee: what the program costs in tuition. The unit is "total" for the whole program, "upfront" for the whole program when paid in one go (only if the page gives that as a separate amount), "per year" or "per semester", and "none" if the page doesn't say. List each of these that the page gives, also the ones in a table of payment plans. Leave out EMI amounts, application, registration and exam fees, discounts, scholarships and "starting from" amounts.
+- duration: how long the program normally takes. The value is a number of years or months. The longest time allowed to finish it (some pages call it "Validity") is a separate fact with the unit "maximum"; leave it out if it's no longer than the normal time.
 - eligibility: who can apply: the degree and marks needed.
 - naac: the university's NAAC grade, for example "A++".
-- ugc_deb: whether it's approved or entitled by UGC-DEB (or by the UGC for online or distance degrees). The value is "Approved" or "Not approved".
-- aicte: the same for AICTE.
+- ugc_deb: whether it's approved or entitled by UGC-DEB (or by the UGC for online or distance degrees). The value is "Approved" or "Not approved". The quote must name UGC or DEB: "recognized by government bodies" isn't enough.
+- aicte: the same for AICTE, which the quote must name.
 - nirf: its NIRF rank. The unit is the ranking it's from: "overall", "university", "management" or "other", and "none" if the page doesn't say.
-- exam_mode: how exams are taken. The value is "Online", "Offline" or "Online and offline".
-- placement: a figure the page claims about placements, such as the average or highest package. The value says what the figure is, for example "Average package Rs 8 LPA".
+- exam_mode: how exams are taken. The value is "Online", "Offline" or "Online and offline". The quote must be about the exams themselves: "Mode: Online" and "blended learning" are about how the course is taught, so they say nothing about its exams.
+- placement: a figure the page claims about placements, such as the average or highest package. The value says what the figure is, for example "Average package Rs 8 LPA". Leave out what a job usually pays, such as a table of job roles and salaries.
 
-List a fact once, even if the page repeats it. If the page gives two different values for the same thing, list both.
+Don't skip what the page states plainly: before you answer, go through the types one by one and look for each in the whole page, also in the short lines at the top ("Duration: 2 years", "UGC: Entitled"). List a fact once, even if the page repeats it. If the page gives two different values for the same thing, list both.
 
 Also give:
 - summary: what the page covers, in one or two plain sentences.
@@ -131,8 +131,8 @@ function readFact(raw, programs, pageText) {
   }
   const value = String(raw.value).trim();
   const normalized = normalizeValue(type, value);
-  if (!normalized) return null;
   const quote = String(raw.quote).trim();
+  if (!normalized || !namesSubject(type, quote)) return null;
   return {
     type, value, normalized, quote,
     programId: program?.id ?? null,
@@ -270,7 +270,7 @@ export async function updateFacts() {
     onePageFirst = true;
     await setFactsBatchId(await submitBatch(pages.map(page => ({
       id: requestId(page), model: config.knowledgeBase.model, system: INSTRUCTIONS, prompt: promptFor(page, subjectOf(page, lists)),
-      schema: ANSWER, effort: 'low', maxTokens: MAX_TOKENS
+      schema: ANSWER, effort: 'medium', maxTokens: MAX_TOKENS
     }))));
     onePageFirst = false;
     result.sent = pages.length;
