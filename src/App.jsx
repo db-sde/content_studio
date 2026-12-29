@@ -50,6 +50,7 @@ import { listDirectoryEntries } from './services/directoryClient';
 import { listUniversities } from './services/universitiesClient';
 import { UNIVERSITY_ID_KEY, UNIVERSITY_NAME_KEY, hasUniversity, universityIdOf, isUniversityUnmatched, findUniversity, universityFieldsFor } from './config/universities';
 import { UniversitiesPanel } from './screens/UniversitiesPanel';
+import { KnowledgeBasePanel } from './screens/KnowledgeBasePanel';
 import { NOTIFICATION_TYPE_VERBS } from './utils/notificationFormat';
 import { useActivePolling, POLL_INTERVAL_MS, LIST_POLL_INTERVAL_MS, SLOW_POLL_INTERVAL_MS } from './utils/useActivePolling';
 import * as draftsClient from './services/draftsClient';
@@ -2080,10 +2081,24 @@ function ContentStudioApp() {
                   <span className="bg-orange text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full" title="In the interns' bucket - no intern has picked them up yet">{parserWaitingCount} new</span>
                 )}
               </button>
+              {currentUser.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setHomeTab('blogs')}
+                  className={`flex items-center gap-1.5 h-full px-3 text-xs font-bold uppercase tracking-wide border-b-2 transition-colors ${
+                    homeTab === 'blogs' ? 'text-orange border-orange' : 'text-muted border-transparent hover:text-navy'
+                  }`}
+                >
+                  <Newspaper className="w-3.5 h-3.5" />
+                  Blogs
+                </button>
+              )}
             </div>
           </div>
 
-          {homeTab === 'create' ? (
+          {homeTab === 'blogs' && currentUser.role === 'admin' ? (
+            <KnowledgeBasePanel onOpenDraft={openDraftById} />
+          ) : homeTab === 'create' ? (
             <div className="relative">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-navy/[0.05] via-orange/[0.025] to-transparent -z-10" />
 

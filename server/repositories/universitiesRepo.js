@@ -76,6 +76,13 @@ export async function listPrograms(universityId) {
   return rows.map(programFromRow);
 }
 
+// Every university's programs, for matching documents to them.
+export async function listAllPrograms() {
+  const db = await getDb();
+  const { rows } = await db.query('SELECT id, university_id, program, specialization, mode, status FROM programs ORDER BY id');
+  return rows.map(programFromRow);
+}
+
 export async function insertProgram({ universityId, program, specialization, mode, userId }) {
   const db = await getDb();
   const { rows } = await db.query(`

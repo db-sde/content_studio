@@ -37,11 +37,11 @@ export function universityNameKey(name) {
     .replace(/\b([a-z]) (?=[a-z]\b)/g, '$1');
 }
 // The same without "online", which the team adds and leaves out freely ("LPU" / "LPU Online").
-const looseKey = (name) => universityNameKey(name).split(' ').filter(word => word !== 'online').join(' ');
+export const looseKey = (name) => universityNameKey(name).split(' ').filter(word => word !== 'online').join(' ');
 
-const namesOf = (university) => [university.shortName, university.officialName, ...(university.aliases || [])];
+export const namesOf = (university) => [university.shortName, university.officialName, ...(university.aliases || [])];
 
-const isActive = (university) => university.status === 'active';
+export const isActive = (university) => university.status === 'active';
 
 export function findUniversity(universities, id) {
   return (universities || []).find(u => u.id === Number(id)) || null;

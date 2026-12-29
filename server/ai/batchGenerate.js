@@ -4,25 +4,9 @@ import { getActiveStyle } from './styleEngine.js';
 import { upsertFieldRecord } from '../repositories/fieldRecordsRepo.js';
 import { insertGenerationLog, CACHE_WARMUP_ATTEMPT } from '../repositories/generationLogsRepo.js';
 import { isRichTextEmpty } from '../../src/config/schemas.js';
+import { runWithConcurrencyLimit } from '../utils/concurrency.js';
 
 const CONCURRENCY = 3;
-
-// Runs a small hand-rolled concurrency-limited pool over `items`, calling `worker` for each —
-// no queue library needed for a batch this size (at most ~10 aiAssist fields per page type).
-async function runWithConcurrencyLimit(items, worker, limit) {
-  const results = new Array(items.length);
-  let next = 0;
-
-  async function runNext() {
-    const i = next++;
-    if (i >= items.length) return;
-    results[i] = await worker(items[i], i);
-    await runNext();
-  }
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runNext));
-  return results;
-}
 
 // Every field on a page shares one cached prompt prefix (system prompt + the page's facts - see
 // writer.generateField), but a cache entry can't be read until a request writing it has started

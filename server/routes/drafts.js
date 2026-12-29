@@ -31,6 +31,7 @@ import { isSummaryPageType, SUMMARY_AI_FIELDS, readingTimeOf } from '../../src/c
 import { generateSummaryFields, generateSummary, generateSeo } from '../ai/blogSummary.js';
 import { acceptSummaryDocument, documentText, safeFilename, UPLOAD_SOURCE } from '../integrations/summaryDocument.js';
 import { queueChatbotSync } from '../integrations/chatbotSync.js';
+import { readPublishedPage } from '../kb/sync.js';
 import { registerDraftImageRoutes } from './draftImages.js';
 import { getRememberedAttachments, rememberAttachment } from '../repositories/draftImagesRepo.js';
 import { config } from '../config.js';
@@ -961,6 +962,8 @@ draftsRouter.post('/:id/publish-to-wordpress', asyncRoute(async (req, res) => {
   // The page goes to the chatbot's catalog in the background (queued here, never awaited over the
   // network); `chatbot` says whether it was queued, skipped (and why), or the sync is off.
   const chatbot = await queueChatbotSync({ draftId: draft.id, pageType: draft.page_type, published });
+  // And into the knowledge base, so that blogs can link to it.
+  readPublishedPage(draft.id);
   // `skipped`: fields that had no place on the WordPress site, shown to the Admin after publishing.
   // `recreated`: the page published last time had been deleted or trashed in WordPress, so this one is new.
   // `images`: each image field's outcome (uploaded / reused / failed / skipped); `imageWarnings` the failures.
