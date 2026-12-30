@@ -33,6 +33,9 @@ export const config = {
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || '',
   anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5',
 
+  // The Claude model that writes the automated blogs (ai/blogSection.js). claude-sonnet-5-6 costs half.
+  blogModel: process.env.BLOG_MODEL || 'claude-opus-5-6',
+
   openaiApiKey: process.env.OPENAI_API_KEY || '',
   openaiModel: process.env.OPENAI_MODEL || 'gpt-4o',
 
@@ -72,8 +75,13 @@ export const config = {
     // The sync runs as a job at Google (cloud/kb-sync/), so this server leaves it alone and never signs in to Google.
     syncedByJob: (process.env.KB_SYNC_JOB || '').trim().toLowerCase() === 'true'
   },
+  // The automated blogs' Google Docs (server/blogDocs/), written by the same job. Off unless this is set: the id of
+  // the shared drive (or a folder in one) they go in. Only a shared drive works: a login for programs can't own files.
+  blogs: { folderId: (process.env.BLOGS_FOLDER_ID || '').trim() },
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',
+    uploadUrl: 'https://www.googleapis.com/upload/drive/v3',
+    docsUrl: 'https://docs.googleapis.com/v1',
     sheetsUrl: 'https://sheets.googleapis.com/v4'
   },
   // Makes the knowledge base's sections searchable by meaning (server/integrations/geminiEmbeddings.js).

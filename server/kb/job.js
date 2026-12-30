@@ -1,7 +1,10 @@
-// One sync of the knowledge base, for the job at Google that runs it (server/job.js, cloud/kb-sync/README.md).
+// What the job at Google does each time it runs (server/job.js, cloud/kb-sync/README.md): the blogs' Google Docs, then
+// one sync of the knowledge base.
+import { syncBlogDocs } from '../blogDocs/sync.js';
 import { getPool } from '../db/pgPool.js';
 import { listPendingMigrations } from '../db/migrate.js';
 import { knowledgeBaseConfigured } from './documents.js';
+import { explainError } from './errors.js';
 import { syncKnowledgeBase } from './sync.js';
 
 // Returns what to write in the job's log. A sync that had a problem isn't an error here: the Admin's screen shows it,
@@ -12,7 +15,9 @@ export async function runSyncJob() {
   // could fail, so a job that's ahead of the app waits.
   const pending = await listPendingMigrations(getPool());
   if (pending.length) return `The app hasn't made the database ready for this version yet (${pending.join(', ')}). Trying again at the next run.`;
+  // The blogs first: a full sync takes hours. Whatever goes wrong there doesn't stop the knowledge base.
+  const blogs = await syncBlogDocs().catch(e => explainError(e, 'the blogs\' Google Docs'));
   const { busy, problem } = await syncKnowledgeBase();
-  if (busy) return 'Another sync is still running.';
-  return problem ? `Synced, with a problem: ${problem}` : 'Synced.';
+  const synced = problem ? `Synced, with a problem: ${problem}` : 'Synced.';
+  return [blogs, busy ? 'Another sync is still running.' : synced].filter(Boolean).join(' ');
 }

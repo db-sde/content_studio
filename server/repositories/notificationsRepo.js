@@ -10,10 +10,12 @@ import { decodeText } from '../../src/config/textEntities.js';
 //   course         -> "MBA in General Management · NMIMS"
 //   university     -> "NMIMS"
 const draftField = (key) => `NULLIF(btrim((drafts.form_data_json::json)->>'${key}'), '')`;
+//   automated blog -> its title, or its topic until it has one (a notification is about a draft or a blog)
 const DRAFT_LABEL_SQL = `
-  CASE drafts.page_type
-    WHEN 'specialization' THEN NULLIF(concat_ws(' · ', ${draftField('spec_name')}, ${draftField('university_name')}), '')
-    WHEN 'course' THEN NULLIF(concat_ws(' · ', ${draftField('program_name')}, ${draftField('university_name')}), '')
+  CASE
+    WHEN blogs.id IS NOT NULL THEN COALESCE(NULLIF(blogs.title, ''), blogs.topic)
+    WHEN drafts.page_type = 'specialization' THEN NULLIF(concat_ws(' · ', ${draftField('spec_name')}, ${draftField('university_name')}), '')
+    WHEN drafts.page_type = 'course' THEN NULLIF(concat_ws(' · ', ${draftField('program_name')}, ${draftField('university_name')}), '')
     ELSE COALESCE(${draftField('university_name')}, ${draftField('university_full_name')})
   END
 `;
@@ -67,14 +69,15 @@ export async function listNotificationsForUser(user) {
 
   const { rows } = await db.query(`
     SELECT
-      notifications.id, notifications.draft_id, notifications.type, notifications.message,
+      notifications.id, notifications.draft_id, notifications.blog_id, notifications.type, notifications.message,
       notifications.created_at, notifications.created_by_user_id,
       users.name AS created_by_name,
       drafts.page_type AS draft_page_type,
       ${DRAFT_LABEL_SQL} AS draft_label
     FROM notifications
     JOIN users ON users.id = notifications.created_by_user_id
-    JOIN drafts ON drafts.id = notifications.draft_id
+    LEFT JOIN drafts ON drafts.id = notifications.draft_id
+    LEFT JOIN blogs ON blogs.id = notifications.blog_id
     WHERE notifications.recipient_user_id = $1 OR notifications.recipient_role = $2
     ORDER BY notifications.created_at DESC
     LIMIT 50
@@ -107,17 +110,18 @@ export async function listActivityForUser(user) {
   const db = await getDb();
   const { rows } = await db.query(`
     SELECT
-      notifications.id, notifications.draft_id, notifications.type, notifications.message,
+      notifications.id, notifications.draft_id, notifications.blog_id, notifications.type, notifications.message,
       notifications.created_at, notifications.created_by_user_id,
       notifications.recipient_role, notifications.recipient_user_id,
       creator.name AS created_by_name,
       recipient_user.name AS recipient_user_name,
       drafts.page_type AS draft_page_type,
-      drafts.status AS draft_status,
+      COALESCE(blogs.stage, drafts.status) AS draft_status,
       ${DRAFT_LABEL_SQL} AS draft_label
     FROM notifications
     JOIN users creator ON creator.id = notifications.created_by_user_id
-    JOIN drafts ON drafts.id = notifications.draft_id
+    LEFT JOIN drafts ON drafts.id = notifications.draft_id
+    LEFT JOIN blogs ON blogs.id = notifications.blog_id
     LEFT JOIN users recipient_user ON recipient_user.id = notifications.recipient_user_id
     WHERE notifications.created_by_user_id = $1 OR notifications.recipient_user_id = $2 OR notifications.recipient_role = $3
     ORDER BY notifications.created_at DESC

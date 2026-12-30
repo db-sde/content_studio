@@ -23,7 +23,7 @@ const FILTERS = [
 // hand-off, with each item's note and whether the recipient has since acted on it ("Fixed" vs
 // "Pending"). Same full-screen overlay pattern as StyleReviewPanel/InvitePanel, opened from the
 // user badge and available to all three roles equally.
-export const ActivityPanel = ({ onClose, onOpenDraft }) => {
+export const ActivityPanel = ({ onClose, onOpenDraft, onOpenBlog }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activity, setActivity] = useState([]);
@@ -76,7 +76,7 @@ export const ActivityPanel = ({ onClose, onOpenDraft }) => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => { onOpenDraft(item.draft_id); onClose(); }}
+                  onClick={() => { if (item.blog_id) onOpenBlog(item.blog_id); else onOpenDraft(item.draft_id); onClose(); }}
                   className="w-full text-left border border-border rounded-xl px-4 py-3 hover:bg-off transition-colors flex gap-3"
                 >
                   <span className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${

@@ -14,6 +14,8 @@ const RATES = {
   // The knowledge base's facts (server/kb/facts.js). Prices checked 2026-12-28.
   'claude-haiku-5-5': { inputPerMillion: 0.10, outputPerMillion: 0.50, cacheWritePerMillion: 0.125, cacheReadPerMillion: 0.01 },
   'claude-sonnet-5-6': { inputPerMillion: 2.00, outputPerMillion: 10.00, cacheWritePerMillion: 2.50, cacheReadPerMillion: 0.10 },
+  // The automated blogs (ai/blogSection.js). Price checked 2026-12-29.
+  'claude-opus-5-6': { inputPerMillion: 4.00, outputPerMillion: 20.00, cacheWritePerMillion: 5.00, cacheReadPerMillion: 0.20 },
   'claude-haiku-4-5': { inputPerMillion: 1.00, outputPerMillion: 5.00, cacheWritePerMillion: 1.25, cacheReadPerMillion: 0.10 },
   'gpt-4o': { inputPerMillion: 2.50, outputPerMillion: 10.00, cacheWritePerMillion: 2.50, cacheReadPerMillion: 1.25 },
   'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.60, cacheWritePerMillion: 0.15, cacheReadPerMillion: 0.075 },

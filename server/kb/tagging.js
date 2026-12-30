@@ -163,6 +163,16 @@ export function labelDocument({ title, row = null, folderType = null }, { univer
   return { ...label, universityId: university.id, programId: program.id };
 }
 
+// The programs a question without a university is about, at every university: "Which online MBA is the cheapest?" ->
+// all online MBAs, without their specializations.
+export function programsEverywhere(question, programs) {
+  const key = universityNameKey(question);
+  const modes = ['online', 'distance'].filter(mode => ` ${key} `.includes(` ${mode} `));
+  const main = programs.filter(p => p.status === 'active' && !p.specialization && (modes.length !== 1 || p.mode === modes[0]));
+  const names = new Set(namedIn(wordsOf(question), main, p => [universityNameKey(p.program)]).map(s => s.item.program));
+  return main.filter(p => names.has(p.program)).map(p => p.id);
+}
+
 // What a search question is about: "NMIMS online MBA in finance fees" -> NMIMS Online, its MBA in Finance,
 // and "finance fees" as the words to look for. Unlike a title, a question may name several universities,
 // and one that doesn't say online or distance means both.

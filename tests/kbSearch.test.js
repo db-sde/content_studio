@@ -253,7 +253,7 @@ test('a question finds its own university\'s and program\'s section first', asyn
   const any = await searchKnowledgeBase('Which online MBA has the lowest fees?', { limit: 5 });
   assert.equal(any.sections.length, 5);
   assert.ok(any.sections.every(s => s.heading.endsWith('Fees')));
-  assert.deepEqual(await searchKnowledgeBase('  '), { universityIds: [], sections: [] });
+  assert.deepEqual(await searchKnowledgeBase('  '), { universityIds: [], programIds: [], everywhereIds: [], sections: [] });
   // Words that mean nothing to a word search still work.
   assert.equal((await searchKnowledgeBase('what is the', { limit: 3 })).sections.length, 3);
 

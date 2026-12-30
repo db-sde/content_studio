@@ -1,0 +1,274 @@
+import { Router } from 'express';
+import { asyncRoute } from '../middleware/errorHandler.js';
+import { requireRole } from '../middleware/auth.js';
+import { rateLimit } from '../middleware/rateLimit.js';
+import { requireAiBudget } from '../ai/budget.js';
+import { rewriteSection } from '../ai/blogSection.js';
+import { computeCostUsdForUsage, usdToInr } from '../ai/pricing.js';
+import { getGenerationUsageForDraft } from '../repositories/generationLogsRepo.js';
+import { BLOG_FIELDS, addTopic, blogLogId, getBlog, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
+import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
+import { protectAgain, sentHashOf } from '../blogDocs/content.js';
+import { BLOG_ACTIONS, KEYWORD_ROLES, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
+import { cleanBlogHtml } from '../utils/blogHtml.js';
+
+// Automated blogs (src/blogs): the board, one blog, saving it and moving it along. Everyone may see the board; only
+// Seniors and the Admin may open a blog.
+export const blogsRouter = Router();
+const editorsOnly = requireRole('senior', 'admin');
+
+const MAX_KEYWORDS = 30;
+const MAX_QUESTIONS = 30;
+const MAX_MESSAGE = 2000;
+const MAX_SECTION = 40000;
+// How long each text may be. Far more than anyone needs; it only stops a wrong paste.
+const MAX_LENGTH = { topic: 200, reason: 1000, angle: 1000, title: 200, seo_title: 200, meta_description: 500, summary: 2000, body: 400000 };
+const NAMES = { seo_title: 'SEO title', meta_description: 'meta description', body: 'text' };
+const MAX_QUESTION = 300;
+const MAX_ANSWER = 3000;
+
+function fail(status, message, code) {
+  const err = new Error(message);
+  err.status = status;
+  if (code) err.code = code;
+  return err;
+}
+
+const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
+const tooLong = (what, most) => fail(400, `${what} is too long: at most ${most.toLocaleString('en-IN')} characters.`);
+
+function readText(field, value) {
+  if (typeof value !== 'string') throw fail(400, `${field} must be text`);
+  if (value.length > MAX_LENGTH[field]) throw tooLong(`The ${NAMES[field] || field}`, MAX_LENGTH[field]);
+  if (field === 'body') return cleanBlogHtml(value);
+  return ['reason', 'angle', 'summary'].includes(field) ? value.trim() : oneLine(value);
+}
+
+function readKeywords(value) {
+  if (!Array.isArray(value) || value.length > MAX_KEYWORDS) throw fail(400, `keywords must be a list of at most ${MAX_KEYWORDS}`);
+  const seen = new Set();
+  const keywords = [];
+  for (const item of value) {
+    const keyword = oneLine(item?.keyword).slice(0, 150);
+    if (!KEYWORD_ROLES.includes(item?.role)) throw fail(400, `A keyword is one of: ${KEYWORD_ROLES.join(', ')}`);
+    if (!keyword || seen.has(keyword.toLowerCase())) continue;
+    seen.add(keyword.toLowerCase());
+    keywords.push({ keyword, role: item.role });
+  }
+  if (keywords.filter(k => k.role === 'primary').length > 1) throw fail(400, 'A blog has one primary keyword.');
+  return keywords.sort((a, b) => KEYWORD_ROLES.indexOf(a.role) - KEYWORD_ROLES.indexOf(b.role));
+}
+
+function readFaq(value) {
+  if (!Array.isArray(value) || value.length > MAX_QUESTIONS) throw fail(400, `A blog has at most ${MAX_QUESTIONS} questions.`);
+  const faq = value.map(item => ({ question: oneLine(item?.question), answer: String(item?.answer ?? '').trim() }));
+  for (const { question, answer } of faq) {
+    const name = `“${question.slice(0, 60)}${question.length > 60 ? '…' : ''}”`;
+    if (question.length > MAX_QUESTION) throw tooLong(`The question ${name}`, MAX_QUESTION);
+    if (answer.length > MAX_ANSWER) throw tooLong(`The answer to ${name}`, MAX_ANSWER);
+  }
+  return faq.filter(item => item.question || item.answer);
+}
+
+// Only what differs from the stored blog: opening one and saving it again writes nothing.
+function readChanges(input, blog) {
+  const changes = {};
+  for (const field of BLOG_FIELDS) {
+    if (!(field in input)) continue;
+    let value;
+    if (field === 'keywords') value = readKeywords(input.keywords);
+    else if (field === 'faq') value = readFaq(input.faq);
+    else if (field === 'slug') value = slugOf(input.slug);
+    else value = readText(field, input[field]);
+    // A list is compared by its content: the database gives an item's keys back in its own order.
+    const same = Array.isArray(value)
+      ? value.length === blog[field].length && value.every((item, i) => Object.keys(item).every(key => item[key] === blog[field][i][key]))
+      : value === blog[field];
+    if (!same) changes[field] = value;
+  }
+  if ('topic' in changes && !changes.topic) throw fail(400, 'A blog needs a topic.');
+  return changes;
+}
+
+async function loadBlog(id) {
+  const blog = /^\d{1,9}$/.test(id) ? await getBlog(Number(id)) : null;
+  if (!blog) throw fail(404, 'This blog isn\'t here any more.');
+  return blog;
+}
+
+// How the blog's Google Doc stands. Null before the job at Google has seen the blog. `changed`: someone changed the text
+// there, and it isn't pulled in yet; `key` says which text of the Doc that is.
+async function docStatus(id) {
+  const doc = await getBlogDoc(id);
+  return doc && {
+    url: doc.doc_id && `https://docs.google.com/document/d/${doc.doc_id}/edit`,
+    syncedVersion: doc.synced_version,
+    syncedAt: doc.synced_at,
+    problem: doc.problem,
+    changed: doc.drive_hash ? { key: doc.drive_hash, at: doc.drive_changed_at, by: doc.drive_changed_by } : null
+  };
+}
+
+async function blogWithNotes(id) {
+  const [blog, notes, usage, doc] = await Promise.all([loadBlog(String(id)), listBlogNotes(id), getGenerationUsageForDraft(blogLogId(id)), docStatus(id)]);
+  return { ...blog, notes, doc, costInr: usdToInr(computeCostUsdForUsage(usage)) };
+}
+
+const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
+
+// The start of this month in India, as the database writes times.
+function startOfMonth(now = new Date()) {
+  const inIndia = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const start = Date.UTC(inIndia.getUTCFullYear(), inIndia.getUTCMonth(), 1) - 5.5 * 60 * 60 * 1000;
+  return new Date(start).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+blogsRouter.get('/', asyncRoute(async (req, res) => {
+  const { blogs, usage } = await listBlogs(startOfMonth());
+  const costInr = (rows) => usdToInr(computeCostUsdForUsage(rows));
+  res.json({
+    blogs: blogs.map(blog => ({ ...blog, costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
+    costThisMonthInr: costInr(usage.filter(row => row.this_month))
+  });
+}));
+
+blogsRouter.post('/', editorsOnly, asyncRoute(async (req, res) => {
+  const topic = readText('topic', req.body?.topic ?? '');
+  if (!topic) throw fail(400, 'Write the topic first.');
+  const keyword = oneLine(req.body?.keyword);
+  const id = await addTopic({
+    topic,
+    reason: readText('reason', req.body?.reason ?? ''),
+    keywords: readKeywords(keyword ? [{ keyword, role: 'primary' }] : []),
+    userId: req.currentUser.id
+  });
+  res.status(201).json({ blog: await blogWithNotes(id) });
+}));
+
+blogsRouter.get('/:id', editorsOnly, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  res.json({ blog: await blogWithNotes(blog.id) });
+}));
+
+// `version` is the one the person was working on. Answers with the new one, not with the whole text again.
+blogsRouter.put('/:id', editorsOnly, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  const { version, changes: input } = req.body || {};
+  // The browser sends a save again when it got no answer (httpClient.js): the first one may have arrived after all.
+  const mayBeSentAgain = version === blog.version - 1 && blog.updated_by_user_id === req.currentUser.id;
+  if (version !== blog.version && !mayBeSentAgain) throw changedElsewhere(blog);
+  if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
+  const changes = readChanges(Object(input), blog);
+  if (!Object.keys(changes).length) {
+    res.json({ version: blog.version, updated_at: blog.updated_at });
+    return;
+  }
+  if (mayBeSentAgain) throw changedElsewhere(blog);
+  let saved;
+  try {
+    saved = await saveBlog(blog.id, { version: blog.version, stage: blog.stage, changes, userId: req.currentUser.id });
+  } catch (e) {
+    if (e.code === '23505') throw fail(409, 'Another blog already has this web address. Change the slug.', 'slug_taken');
+    throw e;
+  }
+  if (!saved) throw changedElsewhere(await loadBlog(req.params.id));
+  res.json(saved);
+}));
+
+// A new text for one section, for the person to compare with the old one. Nothing is saved.
+blogsRouter.post(
+  '/:id/sections/rewrite',
+  editorsOnly,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 20, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    const blog = await loadBlog(req.params.id);
+    if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
+    if (!['senior_review', 'admin_review'].includes(blog.stage)) throw fail(409, 'This blog isn\'t being written yet.');
+    const html = req.body?.html ?? '';
+    if (typeof html !== 'string' || html.length > MAX_SECTION) throw fail(400, 'This section is too long to rewrite in one go. Split it with a main heading (H2).');
+    res.json(await rewriteSection({ blog, heading: oneLine(req.body?.heading).slice(0, 300), html: cleanBlogHtml(html) }));
+  })
+);
+
+// The Google Doc, for the open blog: asked every minute.
+blogsRouter.get('/:id/doc', editorsOnly, asyncRoute(async (req, res) => {
+  res.json({ doc: /^\d{1,9}$/.test(req.params.id) ? await docStatus(Number(req.params.id)) : null });
+}));
+
+// What someone wrote in the Google Doc, as changes to the blog: { changes, pictures, key }.
+async function readDriveCopy(blog) {
+  const row = await getDriveCopy(blog.id);
+  if (!row) throw fail(409, 'There\'s nothing to pull: the Google Doc and this blog have the same text.', 'doc_changed');
+  const { pictures, body, ...fields } = row.drive_copy;
+  try {
+    return { changes: readChanges({ ...fields, body: protectAgain(blog.body, body) }, blog), pictures, key: row.drive_hash };
+  } catch (e) {
+    throw e.status ? fail(409, `The Google Doc can't be pulled in as it is. ${e.message}`) : e;
+  }
+}
+
+// The Doc's version, to compare with the one here.
+blogsRouter.get('/:id/drive-version', editorsOnly, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  const { changes, pictures, key } = await readDriveCopy(blog);
+  const { title, body, faq, slug, seo_title, meta_description, summary } = blog;
+  res.json({ version: { title, body, faq, slug, seo_title, meta_description, summary, ...changes }, pictures, key });
+}));
+
+// Puts the Doc's version in the blog's place. `version`: the blog the person was working on, `key`: the Doc's text they
+// were told about.
+blogsRouter.post('/:id/pull', editorsOnly, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  if (req.body?.version !== blog.version) throw changedElsewhere(blog);
+  if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
+  const { changes, key } = await readDriveCopy(blog);
+  const docChanged = () => fail(409, 'The Google Doc has changed again. Look at the newest version first.', 'doc_changed');
+  if (req.body.key !== key) throw docChanged();
+  let done;
+  try {
+    done = await pullDriveCopy(blog.id, {
+      hash: key, sentHash: sentHashOf({ ...blog, ...changes }), version: blog.version, stage: blog.stage, changes, userId: req.currentUser.id
+    });
+  } catch (e) {
+    if (e.code === '23505') throw fail(409, 'Another blog already has the web address (slug) that\'s in the Google Doc. Change it in the Doc.', 'slug_taken');
+    throw e;
+  }
+  if (done === 'doc') throw docChanged();
+  if (done === 'blog') throw changedElsewhere(await loadBlog(req.params.id));
+  res.json({ blog: await blogWithNotes(blog.id) });
+}));
+
+// Who hears about a hand-off, as for pages (STATUS_ACTIONS in routes/drafts.js).
+const TOLD = {
+  send_to_admin: { type: 'sent_to_admin', recipientRole: 'admin' },
+  send_back: { type: 'reverted_to_senior', recipientRole: 'senior' }
+};
+
+blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
+  const { action, version } = req.body || {};
+  const spec = Object.hasOwn(BLOG_ACTIONS, action) ? BLOG_ACTIONS[action] : null;
+  if (!spec) throw fail(400, `action must be one of: ${Object.keys(BLOG_ACTIONS).join(', ')}`);
+  const blog = await loadBlog(req.params.id);
+  if (version !== blog.version) throw changedElsewhere(blog);
+  if (!mayDo(action, req.currentUser.role, blog.stage)) throw fail(403, 'This blog can\'t be moved like that at the moment.');
+  const message = String(req.body.message ?? '').trim().slice(0, MAX_MESSAGE);
+  if (spec.needsMessage && !message) throw fail(400, 'Write why first.');
+  const missing = missingIn(blog, action);
+  if (missing.length) throw fail(409, `Still missing: ${listOf(missing)}.`);
+
+  // A blog belongs to the Senior who approved its topic, then to whoever writes it. One the Admin approved is for
+  // any Senior until then.
+  const takesIt = action === 'start_writing' || (action === 'approve_topic' && req.currentUser.role === 'senior');
+  const moved = await moveBlog(blog.id, {
+    version: blog.version,
+    from: spec.from,
+    to: spec.to,
+    userId: req.currentUser.id,
+    seniorId: takesIt ? req.currentUser.id : null,
+    rejectionReason: action === 'reject_topic' ? message : '',
+    notification: TOLD[action] ? { ...TOLD[action], message: message || null } : null
+  });
+  if (!moved) throw changedElsewhere(await loadBlog(req.params.id));
+  res.json({ blog: await blogWithNotes(blog.id) });
+}));

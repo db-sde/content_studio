@@ -1,0 +1,152 @@
+import { useState } from 'react';
+import { Plus } from 'lucide-react';
+import { BLOG_STAGES, BLOG_STEPS, mayWorkOnBlogs } from '../config/blogs';
+import { listBlogs } from '../services/blogsClient';
+import { timeAgo } from '../utils/notificationFormat';
+import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
+import { BOARD_TABS, waitsForUser, withWhom } from './boardRules';
+import { card, input, link, primaryButton, rupees, secondaryButton, td, th } from './styles';
+
+function Figure({ label, value, children }) {
+  return (
+    <div className={`${card} px-5 py-4`}>
+      <p className="text-[11px] font-semibold text-muted">{label}</p>
+      <p className="text-2xl font-bold text-navy mt-1">{value}</p>
+      <p className="text-[11px] text-muted mt-1">{children}</p>
+    </div>
+  );
+}
+
+function Stage({ stage }) {
+  const { label, step } = BLOG_STAGES[stage];
+  if (stage === 'rejected') return <span className="text-danger font-semibold">{label}</span>;
+  return (
+    <div className="w-36">
+      <span className="flex gap-0.5 mb-1.5" aria-hidden="true">
+        {BLOG_STEPS.map((name, i) => <span key={name} className={`h-1 flex-1 rounded-full ${i <= step ? 'bg-orange' : 'bg-border'}`} />)}
+      </span>
+      <span className="font-semibold">{label}</span>
+    </div>
+  );
+}
+
+// Every blog and where it is. `today`: today's AI spending and its limit, as the home screen shows them.
+export function Board({ user, today, onOpen, onAdd }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState('all');
+  const [senior, setSenior] = useState('');
+
+  const refresh = async () => {
+    try {
+      setData(await listBlogs());
+      setError('');
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+  useActivePolling(refresh, LIST_POLL_INTERVAL_MS);
+
+  const mayOpen = mayWorkOnBlogs(user.role);
+  const blogs = data?.blogs || [];
+  const waiting = mayOpen ? blogs.filter(b => waitsForUser(b, user)) : [];
+  const topics = blogs.filter(b => b.stage === 'topic_suggested').length;
+  const seniors = [...new Map(blogs.filter(b => b.senior_user_id).map(b => [b.senior_user_id, b.senior_name]))].sort((a, b) => a[1].localeCompare(b[1]));
+  const ofSenior = blogs.filter(b => !senior || String(b.senior_user_id) === senior);
+  const inTab = ({ stages }) => ofSenior.filter(b => stages.includes(b.stage));
+  const shown = inTab(BOARD_TABS.find(t => t.key === tab));
+  const title = (blog) => (mayOpen
+    ? <button type="button" className="text-left font-semibold text-navy hover:text-orange hover:underline" onClick={() => onOpen(blog.id)}>{blog.name}</button>
+    : <span className="font-semibold">{blog.name}</span>);
+
+  return (
+    <div className="max-w-6xl w-full mx-auto px-6 py-8">
+      <div className="flex flex-wrap items-end gap-4 mb-6">
+        <div className="flex-1 min-w-64">
+          <h1 className="text-2xl font-bold text-navy">Blogs</h1>
+          <p className="text-sm text-muted mt-1">Every automated blog, from topic to published.</p>
+        </div>
+        {mayOpen && <button type="button" className={primaryButton} onClick={onAdd}><Plus className="w-3.5 h-3.5" aria-hidden="true" />Add a topic</button>}
+      </div>
+
+      {error && <p className="mb-4 text-xs text-danger" role="alert">{error}</p>}
+      {!data && !error && <p className="text-sm text-muted">Loading…</p>}
+      {data && (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <Figure label="In review" value={blogs.filter(b => ['senior_review', 'admin_review'].includes(b.stage)).length}>with a Senior or the Admin</Figure>
+            <Figure label="Waiting on you" value={waiting.length}>{waiting.length ? 'listed below' : 'nothing right now'}</Figure>
+            <Figure label="Topics to approve" value={topics}>by a Senior or the Admin</Figure>
+            <Figure label="AI cost of blogs this month" value={rupees(data.costThisMonthInr)}>
+              {today?.budgetInr != null ? `all AI today: ${rupees(today.spentInr)} of ${rupees(today.budgetInr)}` : 'pages not included'}
+            </Figure>
+          </div>
+
+          {waiting.length > 0 && (
+            <section className={`${card} mt-6 overflow-hidden`}>
+              <h2 className="px-5 py-4 text-sm font-bold text-navy">Waiting on you <span className="ml-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-soft text-orange">{waiting.length}</span></h2>
+              <ul>
+                {waiting.map(blog => (
+                  <li key={blog.id} className="flex flex-wrap items-center gap-4 px-5 py-3 border-t border-border text-xs">
+                    <div className="flex-1 min-w-64">
+                      <p className="font-semibold text-navy">{blog.name}</p>
+                      <p className="text-muted mt-0.5">{BLOG_STAGES[blog.stage].label} · last changed by {blog.updated_by_name}, {timeAgo(blog.updated_at)}</p>
+                    </div>
+                    <button type="button" className={secondaryButton} aria-label={`Open ${blog.name}`} onClick={() => onOpen(blog.id)}>{blog.stage === 'topic_approved' ? 'Write' : 'Review'}</button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section className={`${card} mt-6 overflow-hidden`}>
+            <div className="flex flex-wrap items-center gap-2 px-5 py-4">
+              <h2 className="text-sm font-bold text-navy mr-2">All blogs</h2>
+              {BOARD_TABS.map(t => (
+                <button
+                  key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => setTab(t.key)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold ${tab === t.key ? 'bg-navy text-white' : 'bg-off text-muted hover:text-navy'}`}
+                >
+                  {t.name} {inTab(t).length}
+                </button>
+              ))}
+              {seniors.length > 0 && (
+                <select aria-label="Show the blogs of" value={senior} onChange={e => setSenior(e.target.value)} className={`${input} w-auto! ml-auto text-xs!`}>
+                  <option value="">All Seniors</option>
+                  {seniors.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              )}
+            </div>
+            {shown.length === 0 ? (
+              <p className="px-5 pb-5 text-xs text-muted">{blogs.length ? 'No blogs here.' : mayOpen ? <>No blogs yet. <button type="button" className={link} onClick={onAdd}>Add the first topic</button></> : 'No blogs yet.'}</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px]">
+                  <thead>
+                    <tr><th className={th}>Title</th><th className={th}>Stage</th><th className={th}>With</th><th className={th}>Checks</th><th className={`${th} text-right`}>AI cost</th><th className={th}>Updated</th></tr>
+                  </thead>
+                  <tbody>
+                    {shown.map(blog => (
+                      <tr key={blog.id}>
+                        <td className={td}>
+                          {title(blog)}
+                          {blog.doc_problem && <p className="mt-0.5 text-[11px] text-danger">Not saved to Google Drive</p>}
+                          {!blog.doc_problem && blog.doc_changed && <p className="mt-0.5 text-[11px] text-orange">Changed in Google Drive</p>}
+                        </td>
+                        <td className={td}><Stage stage={blog.stage} /></td>
+                        <td className={`${td} whitespace-nowrap`}>{withWhom(blog, user)}</td>
+                        <td className={`${td} text-muted whitespace-nowrap`}>Not run yet</td>
+                        <td className={`${td} text-right whitespace-nowrap`}>{rupees(blog.costInr)}</td>
+                        <td className={`${td} whitespace-nowrap`}>{timeAgo(blog.updated_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

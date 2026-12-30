@@ -71,13 +71,14 @@ async function request(texts, taskType) {
 
 // `taskType`: RETRIEVAL_DOCUMENT for the texts to be found, RETRIEVAL_QUERY for a question. Returns
 // { embeddings, inputTokens } - in the texts' order; about 4 characters a token where Gemini doesn't say.
-export async function embedTexts(texts, { taskType }) {
+// `quick`: someone is waiting, so it's tried only once more.
+export async function embedTexts(texts, { taskType, quick = false }) {
   if (!config.gemini.apiKey) throw new GeminiError('GEMINI_API_KEY is not set on the server.', 'key');
   const embeddings = [];
   let inputTokens = 0;
   for (let at = 0; at < texts.length; at += TEXTS_PER_REQUEST) {
     const batch = texts.slice(at, at + TEXTS_PER_REQUEST);
-    const answer = await withRetries(() => request(batch, taskType), { delaysMs: retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
+    const answer = await withRetries(() => request(batch, taskType), { delaysMs: quick ? retryDelaysMs.slice(0, 1) : retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
     embeddings.push(...answer.embeddings);
     inputTokens += answer.inputTokens ?? batch.reduce((sum, text) => sum + Math.ceil(text.length / 4), 0);
   }

@@ -13,7 +13,7 @@ const TYPE_ICON = {
 
 // Neither role has any way to know the other has acted other than through this app — this panel
 // is that channel: "your draft was sent back with notes" / "a draft is waiting on you to review."
-export const NotificationsPanel = ({ notifications, onClose, onOpenDraft }) => {
+export const NotificationsPanel = ({ notifications, onClose, onOpenDraft, onOpenBlog }) => {
   return (
     <div className="absolute top-full right-0 mt-2 w-80 bg-white border border-border rounded-xl shadow-premium-hover text-sm z-50 overflow-hidden">
       <div className="flex justify-between items-center px-4 py-3 border-b border-border">
@@ -32,7 +32,7 @@ export const NotificationsPanel = ({ notifications, onClose, onOpenDraft }) => {
               <button
                 key={n.id}
                 type="button"
-                onClick={() => { onOpenDraft(n.draft_id); onClose(); }}
+                onClick={() => { if (n.blog_id) onOpenBlog(n.blog_id); else onOpenDraft(n.draft_id); onClose(); }}
                 className="w-full text-left px-4 py-3 border-b border-border last:border-b-0 hover:bg-navy-soft transition-colors flex gap-2.5"
               >
                 <span className="w-7 h-7 rounded-full bg-orange-soft text-orange flex items-center justify-center shrink-0 mt-0.5">
