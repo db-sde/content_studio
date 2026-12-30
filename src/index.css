@@ -106,7 +106,7 @@ body {
   margin-bottom: 0.25rem;
 }
 
-.ProseMirror a {
+.ProseMirror a, .blog-part a {
   color: #E8590C;
   text-decoration: underline;
   cursor: pointer;
@@ -126,6 +126,44 @@ body {
   pointer-events: none;
   color: #9CA3AF;
 }
+
+/* The text of an automated blog, in its editor and preview (src/blogs). */
+.blog-text {
+  color: #1D2939;
+  font-size: 1rem;
+  line-height: 1.75;
+}
+.ProseMirror.blog-text {
+  min-height: 24rem;
+  max-height: none;
+  overflow-y: visible;
+  padding: 1.75rem 1.5rem 2rem;
+}
+@media (min-width: 40rem) {
+  .ProseMirror.blog-text { padding: 2rem 2.75rem 2.5rem; }
+}
+.blog-preview .ProseMirror.blog-text { min-height: 0; }
+.blog-text p { margin-bottom: 1rem; }
+.blog-text ul, .blog-text ol { padding-left: 1.5rem; margin-bottom: 1rem; }
+.blog-text ul { list-style: disc; }
+.blog-text ol { list-style: decimal; }
+.blog-text li p { margin-bottom: 0.25rem; }
+.blog-text h2 { font-size: 1.375rem; font-weight: 700; line-height: 1.35; color: #0E1F3D; margin: 1.75rem 0 0.625rem; }
+.blog-text h3 { font-size: 1.0625rem; font-weight: 700; line-height: 1.4; color: #0E1F3D; margin: 1.25rem 0 0.5rem; }
+.blog-text > :first-child { margin-top: 0; }
+.blog-text .tableWrapper { overflow-x: auto; }
+.blog-text .tableWrapper, .blog-text > table { margin: 1.25rem 0; }
+.blog-text table { width: 100%; border-collapse: collapse; font-size: 0.875rem; line-height: 1.5; }
+.blog-text th, .blog-text td { border: 1px solid #D3D8E2; padding: 0.5rem 0.75rem; text-align: left; vertical-align: top; min-width: 6rem; }
+.blog-text th { background: #F7F8FA; font-weight: 600; }
+.blog-text th p, .blog-text td p { margin: 0; }
+/* Comparing two versions: the parts that differ. */
+.blog-part-changed { background: var(--color-orange-soft); box-shadow: -3px 0 0 var(--color-orange); padding: 0 0.625rem; margin: 0 -0.625rem; }
+.blog-part > table { margin: 1.25rem 0; }
+.blog-text .selectedCell { background: #E9F0FE; }
+/* Protected facts and keywords. Readers don't see them marked. */
+[data-locked] { background: #EFF8FF; color: #1849A9; border-bottom: 1.5px solid #84CAFF; border-radius: 4px; padding: 0 3px; }
+.blog-preview [data-locked] { background: none; color: inherit; border: 0; padding: 0; }
 
 /* Hide scrollbars for iframe or clean UI if needed */
 .no-scrollbar::-webkit-scrollbar {

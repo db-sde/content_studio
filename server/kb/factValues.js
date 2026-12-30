@@ -64,7 +64,7 @@ export const sameSentence = (a, b) => {
   return !!first && !!second && (first.includes(second) || second.includes(first));
 };
 
-const figuresIn = (text) => [
+export const figuresIn = (text) => [
   ...(withDigits(text).match(/\d+(?:\.\d+)?/g) || []).map(n => String(Number(n))),
   ...(String(text ?? '').match(/\b[ABC]\+{1,2}/g) || [])
 ];

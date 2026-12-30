@@ -10,6 +10,7 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { countChanges, getChangesToken } from '../integrations/googleDrive.js';
+import { listBlogFileIds } from '../repositories/blogDocsRepo.js';
 import { saveSyncWish, takeSyncLease, renewSyncLease, endSync, saveDriveCheck, retryFailedPages } from '../repositories/kbRepo.js';
 import { isoAfter } from '../utils/time.js';
 import { knowledgeBaseConfigured, syncDocumentList } from './documents.js';
@@ -35,7 +36,8 @@ let again = false; // asked for while one was
 // Null when Drive no longer takes the token: then everything has to be compared.
 async function changesSince(pageToken) {
   try {
-    return await countChanges(pageToken);
+    // Our own blogs' Docs aren't in the content folders: writing one is no reason to list every document again.
+    return await countChanges(pageToken, await listBlogFileIds());
   } catch (e) {
     if (!['refused', 'missing'].includes(e.kind)) throw e;
     return null;

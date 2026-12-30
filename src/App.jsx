@@ -50,7 +50,7 @@ import { listDirectoryEntries } from './services/directoryClient';
 import { listUniversities } from './services/universitiesClient';
 import { UNIVERSITY_ID_KEY, UNIVERSITY_NAME_KEY, hasUniversity, universityIdOf, isUniversityUnmatched, findUniversity, universityFieldsFor } from './config/universities';
 import { UniversitiesPanel } from './screens/UniversitiesPanel';
-import { KnowledgeBasePanel } from './screens/KnowledgeBasePanel';
+import { BlogsHome } from './blogs/BlogsHome';
 import { NOTIFICATION_TYPE_VERBS } from './utils/notificationFormat';
 import { useActivePolling, POLL_INTERVAL_MS, LIST_POLL_INTERVAL_MS, SLOW_POLL_INTERVAL_MS } from './utils/useActivePolling';
 import * as draftsClient from './services/draftsClient';
@@ -342,6 +342,8 @@ function ContentStudioApp() {
   // A bulk selection belongs to the tab it was made in, so bulk actions never reach drafts that
   // aren't on screen (Drafts vs From Micro App).
   const setHomeTab = (tab) => { setHomeTabState(tab); setSelectedDraftIds(new Set()); };
+  // The automated blog open in the Blogs tab, if any.
+  const [openBlogId, setOpenBlogId] = useState(null);
   // Fixed at a size that comfortably clears the compact bell+avatar cluster in the top-right
   // corner — that cluster no longer grows with the signed-in user's name/role (it's just an
   // avatar + chevron now), so this no longer needs to be measured live like the old wide pill did.
@@ -624,6 +626,21 @@ function ContentStudioApp() {
 
   const openDraftById = (draftId) => {
     loadDraft({ id: draftId });
+  };
+  // From the bell or Activity, also while a page is open.
+  const openBlogById = (blogId) => {
+    const open = () => { setOpenBlogId(blogId); setHomeTab('blogs'); };
+    if (!activePageType) { open(); return; }
+    setConfirmModal({
+      title: 'Leave this page?',
+      message: 'Unsaved changes in the last few seconds might be lost.',
+      confirmLabel: 'Open the blog',
+      onConfirm: () => {
+        dispatch({ type: ACTIONS.RESET });
+        refreshDraftsList();
+        open();
+      }
+    });
   };
 
   // The backend's iso_now() (server/db/migrations_pg/001_init.sql) already returns a full
@@ -1951,7 +1968,7 @@ function ContentStudioApp() {
           <InvitePanel role={currentUser?.role} onClose={() => setShowInvitePanel(false)} />
         )}
         {showNotificationsPanel && (
-          <NotificationsPanel notifications={notifications} onClose={() => setShowNotificationsPanel(false)} onOpenDraft={openDraftById} />
+          <NotificationsPanel notifications={notifications} onClose={() => setShowNotificationsPanel(false)} onOpenDraft={openDraftById} onOpenBlog={openBlogById} />
         )}
       </div>
 
@@ -1960,7 +1977,7 @@ function ContentStudioApp() {
       )}
 
       {showActivity && (
-        <ActivityPanel onClose={() => setShowActivity(false)} onOpenDraft={openDraftById} />
+        <ActivityPanel onClose={() => setShowActivity(false)} onOpenDraft={openDraftById} onOpenBlog={openBlogById} />
       )}
 
       {showJsonImageGenerator && (
@@ -2081,23 +2098,21 @@ function ContentStudioApp() {
                   <span className="bg-orange text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full" title="In the interns' bucket - no intern has picked them up yet">{parserWaitingCount} new</span>
                 )}
               </button>
-              {currentUser.role === 'admin' && (
-                <button
-                  type="button"
-                  onClick={() => setHomeTab('blogs')}
-                  className={`flex items-center gap-1.5 h-full px-3 text-xs font-bold uppercase tracking-wide border-b-2 transition-colors ${
-                    homeTab === 'blogs' ? 'text-orange border-orange' : 'text-muted border-transparent hover:text-navy'
-                  }`}
-                >
-                  <Newspaper className="w-3.5 h-3.5" />
-                  Blogs
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => { setOpenBlogId(null); setHomeTab('blogs'); }}
+                className={`flex items-center gap-1.5 h-full px-3 text-xs font-bold uppercase tracking-wide border-b-2 transition-colors ${
+                  homeTab === 'blogs' ? 'text-orange border-orange' : 'text-muted border-transparent hover:text-navy'
+                }`}
+              >
+                <Newspaper className="w-3.5 h-3.5" />
+                Blogs
+              </button>
             </div>
           </div>
 
-          {homeTab === 'blogs' && currentUser.role === 'admin' ? (
-            <KnowledgeBasePanel onOpenDraft={openDraftById} />
+          {homeTab === 'blogs' ? (
+            <BlogsHome user={currentUser} today={globalCostSummary?.today} openBlogId={openBlogId} onOpenBlog={setOpenBlogId} onOpenDraft={openDraftById} />
           ) : homeTab === 'create' ? (
             <div className="relative">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-navy/[0.05] via-orange/[0.025] to-transparent -z-10" />

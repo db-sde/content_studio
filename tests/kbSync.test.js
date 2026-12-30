@@ -386,6 +386,23 @@ test('the job says what happened, and leaves changing the database to the app', 
   await assert.rejects(runSyncJob(), /The knowledge base is off/);
 });
 
+test('the job sees to the blogs\' Google Docs, too: writing one is no reason to list the documents, and a problem there stops nothing', async () => {
+  await syncKnowledgeBase();
+  const { rows: [blog] } = await t.query(`
+    INSERT INTO blogs (topic, stage, body, created_by_user_id, updated_by_user_id) VALUES ('A blog', 'senior_review', '<p>Text</p>', $1, $1) RETURNING id
+  `, [admin.id]);
+  await t.query("INSERT INTO blog_docs (blog_id, folder_id, doc_id) VALUES ($1, 'blog-folder', 'blog-doc')", [blog.id]);
+  google.changes.push('blog-folder', 'blog-doc');
+  google.calls = [];
+  assert.equal(await runSyncJob(), 'Synced.');
+  assert.deepEqual(google.calls, ['/drive/changes']);
+
+  config.blogs.folderId = 'not-shared-with-us';
+  assert.match(await runSyncJob(), /^Blogs not saved to Google Drive: .+ Synced\.$/);
+  config.blogs.folderId = '';
+  await t.query('DELETE FROM blogs');
+});
+
 test('a sync that was asked for and went wrong is done again at the next run', async () => {
   await syncKnowledgeBase();
   wordpress.down = true;

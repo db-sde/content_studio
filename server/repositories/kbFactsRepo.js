@@ -175,6 +175,25 @@ export async function countFacts() {
   return rows[0];
 }
 
+// What a text about these pages and programs may say: their facts, each once however many pages have it, without
+// the ones that have no source. `status` is 'conflict' for one that our pages disagree on. `everywhereIds`: programs of
+// many universities, of which only the facts of these `types` count, and of the fees only the total.
+export async function listFactsForWriting({ pageIds, programIds, everywhereIds = [], types = [], limit = 150 }) {
+  const db = await getDb();
+  const { rows } = await db.query(`${WITH_STATUS}, wanted AS (
+      SELECT DISTINCT ON (subject, specialization, fact_type, unit_or_period, of_year, normalized_value)
+        subject, university_id, mode, program, specialization, fact_type, value, unit_or_period, year, status, source_page_id = ANY($1::int[]) AS on_page
+      FROM labelled WHERE status <> 'no_source' AND (source_page_id = ANY($1::int[]) OR program_id = ANY($2::int[])
+        OR (program_id = ANY($4::int[]) AND fact_type = ANY($5::text[]) AND (fact_type <> 'fee' OR unit_or_period = 'total')))
+      ORDER BY subject, specialization, fact_type, unit_or_period, of_year, normalized_value, status = 'conflict' DESC, source_page_id = ANY($1::int[]) DESC, id
+    )
+    SELECT un.short_name AS university, w.mode, w.program, w.specialization, w.fact_type AS type, w.value, w.unit_or_period AS unit, w.year, w.status
+    FROM wanted w JOIN universities un ON un.id = w.university_id
+    ORDER BY w.on_page DESC, w.subject, w.specialization NULLS FIRST, w.fact_type, w.unit_or_period LIMIT $3
+  `, [pageIds, programIds, limit, everywhereIds, types]);
+  return rows;
+}
+
 // `toLookAt`: only the ones in conflict or without a source. The same thing's facts come one after another.
 export async function listFacts({ toLookAt = false, limit = 100 } = {}) {
   const db = await getDb();

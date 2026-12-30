@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts the knowledge base's sync job on Google Cloud, or updates it (README.md). Run it in Google Cloud Shell, in the
-# project's folder:
+# Puts the sync job (the knowledge base, and the blogs' Google Docs) on Google Cloud, or updates it (README.md). Run it
+# in Google Cloud Shell, in the project's folder:
 #   bash cloud/kb-sync/deploy.sh                 everything; asks only for keys Google doesn't have yet
 #   bash cloud/kb-sync/deploy.sh DATABASE_URL    the same, and asks for this key again (after it was changed)
 set -euo pipefail
@@ -25,6 +25,7 @@ command -v gcloud > /dev/null || stop "run this in Google Cloud Shell."
 for name in PROJECT LOGIN KB_SHEET_ID KB_FOLDERS WORDPRESS_SITE_URL; do
   [ -n "${!name:-}" ] || stop "$name is empty in cloud/kb-sync/settings.env."
 done
+[ -n "${BLOGS_FOLDER_ID:-}" ] || printf '\nNOTE: BLOGS_FOLDER_ID is empty in cloud/kb-sync/settings.env, so blogs are not saved to Google Drive.\n'
 for name in "$@"; do
   [[ " ${SECRETS[*]} " == *" $name "* ]] || stop "there is no key called $name. The keys are: ${SECRETS[*]}"
 done
@@ -36,7 +37,7 @@ echo "   Found."
 
 step "2. Switching on the Google services it needs (a minute or two)"
 g services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  secretmanager.googleapis.com cloudscheduler.googleapis.com
+  secretmanager.googleapis.com cloudscheduler.googleapis.com docs.googleapis.com
 # The login that builds the job's package.
 builder="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
 g iam service-accounts describe "$builder" > /dev/null 2>&1 || g services enable compute.googleapis.com
@@ -71,7 +72,7 @@ cp -R package.json package-lock.json server src "$build/source/"
 rm -rf "$build/source/server/data" # a local database, on a developer's computer
 find "$build/source" -name '.env*' -delete
 cp cloud/kb-sync/Dockerfile "$build/source/Dockerfile"
-for name in KB_SHEET_ID KB_FOLDERS WORDPRESS_SITE_URL KB_DAILY_BUDGET_USD KB_MODEL; do
+for name in KB_SHEET_ID KB_FOLDERS WORDPRESS_SITE_URL BLOGS_FOLDER_ID KB_DAILY_BUDGET_USD KB_MODEL; do
   [ -z "${!name:-}" ] || printf "%s: '%s'\n" "$name" "${!name}"
 done > "$build/settings.yaml"
 # Not again by itself when it fails: the next one starts soon enough.

@@ -95,7 +95,7 @@ export async function listTeamActivity() {
     FROM (
       (SELECT 'n' || id AS id, id AS seq, draft_id, type, left(message, 600) AS message, created_at,
               created_by_user_id AS by_user_id, recipient_role AS to_role, recipient_user_id AS to_user_id, NULL::text AS url
-       FROM notifications ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
+       FROM notifications WHERE draft_id IS NOT NULL ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
       UNION ALL
       (SELECT 'e' || id, id, draft_id, type, NULL::text, created_at, user_id, NULL::text, NULL::integer, url
        FROM draft_events ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
