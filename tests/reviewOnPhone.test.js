@@ -271,6 +271,7 @@ test('addresses: each screen has one, anything else is the queue', () => {
   assert.deepEqual(parseRoute('#/blogs'), { name: 'blogs' });
   assert.deepEqual(parseRoute('#/blogs/12'), { name: 'blog', id: 12, sheet: null });
   for (const sheet of ['approve', 'send-back', 'take-back']) assert.deepEqual(parseRoute(`#/blogs/12/${sheet}`), { name: 'blog', id: 12, sheet });
+  assert.deepEqual(parseRoute('#/blogs/12/publish'), { name: 'blog-publish', id: 12 });
   for (const other of ['', '#', '#/pages', '#/pages/../x', '#/publish/draft_1/send-back', '#/blogs/draft_1', '#/blogs/12/delete']) assert.deepEqual(parseRoute(other), { name: 'queue' });
   assert.equal(pathOfItem({ id: 'draft_1', status: 'approved' }), '/publish/draft_1');
 });

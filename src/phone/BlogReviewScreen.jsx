@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Check, CircleAlert, CircleDashed, Image, TriangleAlert, Undo2 } from 'lucide-react';
+import { Check, CircleAlert, CircleDashed, ExternalLink, Globe, Image, TriangleAlert, Undo2 } from 'lucide-react';
 import { docOf } from '../blogs/blogExtensions.js';
 import { describeText } from '../blogs/blogText.js';
-import { MOVED } from '../blogs/boardRules.js';
-import { AFTER_APPROVAL, inShort, notClear, reviewChecks } from '../blogs/reviewChecks.js';
+import { MOVED, wordpressLine } from '../blogs/boardRules.js';
+import { afterApproval, inShort, notClear, reviewChecks } from '../blogs/reviewChecks.js';
 import { useChecks } from '../blogs/useCheck.js';
 import { readingTimeFor, wordCount } from '../config/summaryPages.js';
 import { useToast } from '../context/ToastContext.jsx';
@@ -12,8 +12,8 @@ import { Questions } from './FieldValue.jsx';
 import { SeoLine } from './PageViews.jsx';
 import RichText from './RichText.jsx';
 import SendBackSheet from './SendBackSheet.jsx';
-import { AskSheet, Avatar, Badge, Loading, Problem, TopBar } from './parts.jsx';
-import { BLOG_QUICK_NOTES, blogStatus, firstName, sendBackTargets, timeAgo } from './phoneLogic.js';
+import { AskSheet, Avatar, Badge, Loading, PhoneLink, Problem, TopBar } from './parts.jsx';
+import { BLOG_QUICK_NOTES, blogStatus, firstName, safeUrl, sendBackTargets, timeAgo } from './phoneLogic.js';
 import { useLoad } from './useLoad.js';
 import { go, goBack } from './usePhoneRoute.js';
 
@@ -119,7 +119,7 @@ function DocChanged({ blog, at, onPulled }) {
         <div className="ph-grow">
           <p>
             <b>{changed.by || 'Someone'} edited the Google Doc in Drive</b> {timeAgo(changed.at, at)}. {approved
-              ? 'Take the approval back first, then pull that version in.'
+              ? blog.post?.there ? 'Make the same change in the WordPress draft, too.' : 'Take the approval back first, then pull that version in.'
               : newerHere
                 ? 'The blog may also have newer changes here, so compare the two on a computer before you approve it.'
                 : 'Drive is the master copy, so pull that version in before you approve.'}
@@ -142,7 +142,7 @@ function ApproveSheet({ blog, open, onApprove, onClose }) {
         </div>
       )}
       <ol className="ph-steps">
-        {AFTER_APPROVAL.map(([name, more]) => <li key={name}><div><p className="ph-strong">{name}</p><p className="ph-small ph-muted">{more}</p></div></li>)}
+        {afterApproval(blog).map(([name, more]) => <li key={name}><div><p className="ph-strong">{name}</p><p className="ph-small ph-muted">{more}</p></div></li>)}
       </ol>
     </AskSheet>
   );
@@ -159,8 +159,11 @@ function Review({ blog, at, loading, sheet, note, onNote, act, onPulled }) {
 
   const inReview = blog.stage === 'admin_review';
   const approved = blog.stage === 'wp_draft';
+  const inWordPress = !!blog.post?.there;
+  const page = blog.stage === 'published' && safeUrl(blog.post?.address);
   const mine = inReview || approved;
   const docChanged = mine && !!blog.doc?.changed;
+  const wordpress = wordpressLine({ ...blog, doc_changed: docChanged, doc_problem: blog.doc?.problem });
   // The note it came with. Once it has gone back: the newest one, which says why.
   const message = mine ? blog.sent : blog.notes[0];
   const about = approved ? `Approved by ${firstName(blog.updated_by_name)}, ${timeAgo(blog.updated_at, at)}`
@@ -190,11 +193,13 @@ function Review({ blog, at, loading, sheet, note, onNote, act, onPulled }) {
             <button type="button" className="ph-button ph-orange ph-main" disabled={loading || docChanged} onClick={() => go(`${here}/approve`, { keepScroll: true })}><Check size={18} aria-hidden="true" />Approve</button>
           </div>
         )}
-        {approved && <button type="button" className="ph-button ph-white ph-wide" disabled={loading} onClick={() => go(`${here}/take-back`, { keepScroll: true })}><Undo2 size={18} aria-hidden="true" />Take the approval back</button>}
-        <p className="ph-small ph-muted ph-centred">{inReview && docChanged ? 'It can be approved once the Google Doc\'s version is in.' : blogStatus(blog.stage).note}</p>
+        {approved && !inWordPress && <button type="button" className="ph-button ph-white ph-wide" disabled={loading} onClick={() => go(`${here}/take-back`, { keepScroll: true })}><Undo2 size={18} aria-hidden="true" />Take the approval back</button>}
+        {approved && inWordPress && <PhoneLink to={`${here}/publish`} className={`ph-button ph-wide ${wordpress.ready ? 'ph-orange' : 'ph-white'}`}>{wordpress.ready ? <><Globe size={18} aria-hidden="true" />Go to Publish</> : 'See its WordPress draft'}</PhoneLink>}
+        {page && <a className="ph-button ph-white ph-wide" href={page} target="_blank" rel="noopener noreferrer"><ExternalLink size={18} aria-hidden="true" />Open the page</a>}
+        <p className="ph-small ph-muted ph-centred">{inReview && docChanged ? 'It can be approved once the Google Doc\'s version is in.' : wordpress?.text || blogStatus(blog.stage).note}</p>
       </div>
       {inReview && !docChanged && sheet === 'approve' && <ApproveSheet blog={blog} open={notClear(rows)} onApprove={() => act('approve')} onClose={close} />}
-      {approved && sheet === 'take-back' && (
+      {approved && !inWordPress && sheet === 'take-back' && (
         <AskSheet title="Take the approval back?" about={blog.title} confirmLabel="Take it back" onConfirm={() => act('take_back')} onClose={close}>
           <p className="ph-text ph-gap-top">The blog goes back to your review. You can then change it on a computer, or send it back.</p>
         </AskSheet>
@@ -219,8 +224,8 @@ export default function BlogReviewScreen({ id, sheet, onMoved }) {
     try {
       await moveBlog(id, { action, version: blog.version, message });
     } catch (e) {
-      if (!['changed_elsewhere', 'doc_changed'].includes(e.code)) throw e;
-      toast.error(e.code === 'doc_changed' ? e.message : `${e.message} This is the newest version.`);
+      if (!['changed_elsewhere', 'doc_changed', 'in_wordpress'].includes(e.code)) throw e;
+      toast.error(e.code === 'changed_elsewhere' ? `${e.message} This is the newest version.` : e.message);
       goBack(`/blogs/${id}`);
       reload();
       return;

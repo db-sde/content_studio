@@ -1,6 +1,7 @@
 // Keeps the knowledge base up to date by itself. Every 15 minutes it asks Google Drive whether anything changed,
 // and reads the documents that did. Once a day it compares everything, in case Drive left a change out, along
-// with the pages made in Content Studio and which pages are live. A page published from here starts a sync.
+// with the pages made in Content Studio, the published blogs and which pages are live. A page or blog published from here
+// starts a sync.
 //
 // A run has several parts, and one that goes wrong doesn't stop the others: what it was is shown to the Admin,
 // and the next run tries again.
@@ -14,6 +15,7 @@ import { listBlogFileIds } from '../repositories/blogDocsRepo.js';
 import { saveSyncWish, takeSyncLease, renewSyncLease, endSync, saveDriveCheck, retryFailedPages } from '../repositories/kbRepo.js';
 import { isoAfter } from '../utils/time.js';
 import { knowledgeBaseConfigured, readMapHash, syncDocumentList } from './documents.js';
+import { syncBlogPages } from './blogPages.js';
 import { explainError } from './errors.js';
 import { updateFacts } from './facts.js';
 import { indexDuePages } from './indexer.js';
@@ -85,6 +87,7 @@ async function runOnce() {
       await part('reading the pages made in Content Studio', () => syncStudioPages(draftId));
       await part('checking which pages are live', () => updateLivePages(draftId));
     }
+    await part('looking for published blogs', () => syncBlogPages({ onlyNew: !full }));
     fullCheckDone = full && !problems.size;
 
     if (state.fullAsked) await part('trying failed pages again', retryFailedPages);
@@ -131,6 +134,12 @@ export async function askForSync(wish) {
 export function readPublishedPage(draftId) {
   if (!knowledgeBaseConfigured()) return;
   askForSync({ draftId }).catch(e => console.error('[kb] couldn\'t ask for a sync:', e));
+}
+
+// The same for a blog. Every sync looks for new ones itself, so a job that does them needs no word of it.
+export function readPublishedBlog() {
+  if (!knowledgeBaseConfigured() || config.knowledgeBase.syncedByJob) return;
+  syncKnowledgeBase().catch(e => console.error('[kb] sync:', e));
 }
 
 // Returns whether this server keeps the knowledge base up to date.

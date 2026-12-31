@@ -218,6 +218,18 @@ test('each claim of the fact check is found where it is in the text', () => {
   assert.deepEqual(shown(claims, blocks), ['costs INR 500', '2 years', 'paid  per semester', 'faq', 'INR 2,25,000', 'title'], 'those to look at first');
 });
 
+test('a claim that runs over several cells of a table is shown, too', () => {
+  const [lpu, upes] = ['LPU Online | Any degree | 10+2 or graduation level', 'UPES Online | Any degree | 10+2 or graduation level'];
+  const inBoth = 'Any degree | 10+2 or graduation level';
+  const claims = [claim(lpu, inBoth, inBoth, 'no_source'), claim(upes, inBoth, inBoth, 'no_source'), claim('MBA | Four | INR 500', 'MBA | Four', 'Four')];
+  const table = (...rows) => [page.node('table', null, rows.map(cells => row(...cells)))];
+  const [first, second, third] = [['LPU Online', 'Any degree', '10+2 or graduation level'], ['UPES Online', 'Any degree', '10+2 or graduation level'], ['MBA', 'Four', 'INR 500']];
+  assert.deepEqual(shown(claims, table(first, second, third)), ['Any degree', 'Any degree', 'Four']);
+  assert.deepEqual(shown(claims, table(['LPU', ...first.slice(1)], second, ['MBA', 'Four', 'INR 600'])), ['Any degree', 'Any degree', 'Four'], 'another cell of the row was changed');
+  assert.deepEqual(shown(claims, table(second)), ['Any degree'], 'a row that\'s gone takes its claim along');
+  assert.deepEqual(shown(claims, table(['LPU Online', 'BCA', '10+2 or graduation level'], ['MBA', 'Two', 'INR 500'])), [], 'corrected');
+});
+
 test('what a person corrected is no claim any more, and what they left is one still', () => {
   const [first, second] = ['The fee is INR 12,345.', 'So INR 12,345 it is, for 2 years.'];
   const claims = [claim(first, 'fee is INR 12,345', 'INR 12,345'), claim(second, 'So INR 12,345', 'INR 12,345'), claim(second, 'for 2 years', '2 years')];

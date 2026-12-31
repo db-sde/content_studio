@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, CircleAlert, House, Activity as ActivityIcon, LoaderCircle, PenLine } from 'lucide-react';
+import { Check, ChevronLeft, CircleAlert, House, Activity as ActivityIcon, LoaderCircle, PenLine, TriangleAlert } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { avatarColour, initials, pageTypeOf } from './phoneLogic.js';
 import { go, goBack } from './usePhoneRoute.js';
@@ -72,6 +72,17 @@ export function BottomNav({ current }) {
         </a>
       ))}
     </nav>
+  );
+}
+
+// One thing to know before publishing, in a list with the class ph-lines.
+export function Line({ tone = 'g', title, detail }) {
+  const Icon = tone === 'g' ? Check : tone === 'a' ? TriangleAlert : CircleAlert;
+  return (
+    <li>
+      <span className={`ph-round ph-round-small ph-${tone}`}><Icon size={15} aria-hidden="true" /></span>
+      <div className="ph-grow"><p className="ph-strong">{title}</p>{detail && <p className="ph-small ph-muted">{detail}</p>}</div>
+    </li>
   );
 }
 

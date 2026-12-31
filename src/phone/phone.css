@@ -95,6 +95,10 @@ html:has(.phone dialog[open]) { overflow: hidden; }
 .ph-card-title { display: block; margin-top: 10px; font-size: 16px; line-height: 1.35; }
 
 .ph-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ph-badges-top { margin-top: 0; }
+.ph-has { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 12px; line-height: 1.5; color: #344054; }
+.ph-has > span { display: flex; align-items: center; gap: 6px; }
+.ph-has svg { flex: none; }
 
 /* Bars at the bottom */
 .ph-nav, .ph-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: #fff; border-top: 1px solid var(--line); }
@@ -227,6 +231,8 @@ html:has(.phone dialog[open]) { overflow: hidden; }
 
 /* Publish, published */
 .phone .ph-publish-title { margin-top: 12px; font-size: 20px; line-height: 1.3; }
+.ph-pictures { display: flex; gap: 6px; margin-top: 14px; }
+.ph-pictures img { flex: 1; min-width: 0; height: 64px; border-radius: 8px; background: var(--soft); object-fit: cover; }
 .ph-lines { margin-top: 10px; }
 .ph-lines li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--soft); }
 .phone .ph-address { margin: 6px 0; padding: 10px; border-radius: 8px; background: #f9fafb; font: 12px/1.6 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
@@ -234,6 +240,7 @@ html:has(.phone dialog[open]) { overflow: hidden; }
 .ph-published { align-items: center; padding-top: 40px; text-align: center; }
 .ph-big-tick { display: flex; align-items: center; justify-content: center; width: 76px; height: 76px; margin-bottom: 14px; border-radius: 99px; background: #ecfdf3; color: #067647; box-shadow: 0 0 0 10px #f6fef9; }
 .phone .ph-published-title { font-size: 24px; line-height: 1.3; }
+.ph-live-name { font-size: 16px; font-weight: 600; }
 .phone .ph-next { width: 100%; margin-top: 20px; color: var(--ink); text-align: left; }
 .ph-next .ph-label { margin-bottom: 10px; }
 .ph-next .ph-card-title { margin-top: 6px; }

@@ -15,7 +15,7 @@ import { __setClientForTests as setAnthropicClient } from '../server/ai/provider
 import { listUniversities } from '../server/repositories/universitiesRepo.js';
 import { isoAfter } from '../server/utils/time.js';
 import { runSyncJob } from '../server/kb/job.js';
-import { startKnowledgeBaseLoop, syncKnowledgeBase } from '../server/kb/sync.js';
+import { readPublishedBlog, startKnowledgeBaseLoop, syncKnowledgeBase } from '../server/kb/sync.js';
 import { saveSyncWish } from '../server/repositories/kbRepo.js';
 import { draftToMarkdown } from '../server/kb/studioPages.js';
 import { schemas } from '../src/config/schemas.js';
@@ -52,7 +52,10 @@ async function startWordPress() {
     if (req.method === 'OPTIONS') return res.json({ schema: { properties: { acf: { properties: {} } } } });
     if (req.method === 'GET') {
       if (Number(req.query.page) > 1) return res.status(400).json({ code: 'rest_post_invalid_page_number', message: 'No such page' });
-      return res.json(wordpress.posts.filter(p => p.type === type && p.status === req.query.status).map(p => ({ title: { rendered: p.title }, link: p.link })));
+      if (id) return res.json({ content: { raw: wordpress.posts[Number(id) - 1].content } });
+      const wanted = req.query.include?.split(',').map(Number);
+      return res.json(wordpress.posts.filter(p => p.type === type && p.status === req.query.status && (!wanted || wanted.includes(p.id)))
+        .map(p => ({ id: p.id, title: { rendered: p.title }, link: p.link, modified_gmt: '2026-12-01T10:00:00' })));
     }
     if (req.method === 'POST') {
       const post = { id: wordpress.posts.length + 1, type, status: req.body.status, title: req.body.title, link: `https://site.test/${type}/${wordpress.posts.length + 1}/` };
@@ -357,6 +360,42 @@ test('a page is taken in as soon as it\'s published', async () => {
   assert.ok(google.calls.every(path => path === '/drive/changes'), 'the documents weren\'t compared for it');
 });
 
+// More about it is in blogWordpress.test.js.
+test('a blog is taken in as soon as it\'s published, by whoever does the syncs', async (ctx) => {
+  await syncKnowledgeBase();
+  Object.assign(config.blogs.wordpress, { siteUrl: config.wordpress.siteUrl, appUser: 'blogs', appPassword: 'x' });
+  ctx.after(async () => {
+    Object.assign(config.blogs.wordpress, { siteUrl: '', appUser: '', appPassword: '' });
+    await t.query('DELETE FROM blogs');
+  });
+  const publishBlog = async (title) => {
+    wordpress.add('posts', title, 'https://degreebaba.com/blog/a/');
+    const post = Object.assign(wordpress.posts.at(-1), { content: `<p>All about ${title}.</p>` });
+    const { rows: [blog] } = await t.query("INSERT INTO blogs (topic, stage, created_by_user_id, updated_by_user_id) VALUES ($1, 'published', $2, $2) RETURNING id", [title, admin.id]);
+    await t.query("INSERT INTO blog_wordpress (blog_id, site, post_id, post_status) VALUES ($1, $2, $3, 'publish')", [blog.id, config.wordpress.siteUrl, post.id]);
+    google.calls = [];
+    readPublishedBlog();
+  };
+  await publishBlog('Online exams');
+  await syncKnowledgeBase(); // the one that publishing started, and one more
+  const page = await pageCalled('Online exams');
+  assert.deepEqual([page.source, page.page_type, page.status, page.wp_url, await textOf(page)], ['blog', 'blog', 'indexed', 'https://degreebaba.com/blog/a/', 'All about Online exams.']);
+  assert.ok(google.calls.every(path => path === '/drive/changes'), 'the documents weren\'t compared for it');
+  await fullSync();
+  assert.equal((await pageCalled('Online exams')).wp_status, 'live', 'the pages\' own list says nothing about it');
+
+  config.knowledgeBase.syncedByJob = true;
+  await publishBlog('Study hours');
+  assert.deepEqual([google.calls, await pageCalled('Study hours')], [[], undefined]);
+  assert.equal(await runSyncJob(), 'Synced.');
+  assert.equal((await pageCalled('Study hours')).status, 'indexed');
+
+  config.blogs.wordpress.siteUrl = 'http://127.0.0.1:9';
+  await t.query("DELETE FROM kb_pages WHERE source = 'blog'");
+  await t.query('UPDATE blog_wordpress SET site = $1', [config.blogs.wordpress.siteUrl]);
+  assert.match(await runSyncJob(), /^Synced, with a problem: WordPress didn't say which blogs are live\. WordPress can't be reached\. It's asked again at the next sync\.$/);
+});
+
 // ---------------------------------------------------------------- the job at Google
 const overview = async () => (await t.api(admin, 'GET', '/api/knowledge-base')).body;
 
@@ -421,6 +460,18 @@ test('the job sees to the blogs\' Google Docs, too: writing one is no reason to 
   await t.query('DELETE FROM blogs');
 });
 
+test('the job sends the approved blogs to WordPress, too', async () => {
+  await syncKnowledgeBase();
+  await t.query(`
+    INSERT INTO blogs (topic, title, slug, stage, body, created_by_user_id, updated_by_user_id) VALUES ('A blog', 'A blog', 'a-blog', 'wp_draft', '<p>Text</p>', $1, $1)
+  `, [admin.id]);
+  assert.equal(await runSyncJob(), 'Synced.', 'not before blogs have a website of their own');
+  Object.assign(config.blogs.wordpress, { siteUrl: 'http://127.0.0.1:9', appUser: 'blogs', appPassword: 'x' });
+  assert.equal(await runSyncJob(), 'Blogs not sent to WordPress, with a problem: 1. Synced.');
+  Object.assign(config.blogs.wordpress, { siteUrl: '', appUser: '', appPassword: '' });
+  await t.query('DELETE FROM blogs');
+});
+
 test('a sync that was asked for and went wrong is done again at the next run', async () => {
   await syncKnowledgeBase();
   wordpress.down = true;
@@ -467,7 +518,7 @@ test('the screen shows what was read, what couldn\'t be, and the facts', async (
   });
   assert.equal(problems.total, 1);
   assert.deepEqual({ ...problems.pages[0], id: 0 }, {
-    id: 0, title: 'NMIMS Online BBA program', pageType: 'course', driveFileId: 'nmims-bba', draftId: null, reason: 'The doc is empty.'
+    id: 0, title: 'NMIMS Online BBA program', pageType: 'course', driveFileId: 'nmims-bba', draftId: null, blogId: null, reason: 'The doc is empty.'
   });
   assert.deepEqual(rest, {
     configured: true, syncing: false, asked: false, problem: null, readingFacts: false,

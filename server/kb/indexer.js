@@ -8,6 +8,7 @@ import { EMBEDDING_MODEL, embedTexts } from '../integrations/geminiEmbeddings.js
 import { listDuePages, savePageSections, markPageUnchanged, markPageFailed, recordKbUsage } from '../repositories/kbRepo.js';
 import { runWithConcurrencyLimit } from '../utils/concurrency.js';
 import { isoAfter } from '../utils/time.js';
+import { readBlogText } from './blogPages.js';
 import { kbBudgetStatus } from './budget.js';
 import { readDocument } from './documents.js';
 import { explainError } from './errors.js';
@@ -28,8 +29,13 @@ const hashOf = (...parts) => crypto.createHash('sha256').update(JSON.stringify(p
 // them apart.
 const textToEmbed = (title, { heading, text }) => [title, heading, text].filter(Boolean).join('\n\n');
 
+function textOf(page) {
+  if (page.blog_id) return readBlogText(page.post_id);
+  return page.draft_id ? readDraft(page.draft_id) : readDocument(page.drive_file_id);
+}
+
 async function indexPage(page) {
-  const text = await (page.draft_id ? readDraft(page.draft_id) : readDocument(page.drive_file_id));
+  const text = await textOf(page);
   const contentHash = hashOf(page.title, text);
   if (contentHash === page.content_hash) {
     await markPageUnchanged(page.id);

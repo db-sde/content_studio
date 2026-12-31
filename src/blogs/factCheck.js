@@ -14,6 +14,13 @@ function pattern(words) {
 const isAmount = (figure) => (figure.match(/\d/g) || []).length >= 4;
 const waysToFind = ({ words, figure }) => (isAmount(figure) ? [words, figure] : [words]).map(pattern);
 
+// Where a table's row has a claim whose words run over several of its cells ("Any degree | 10+2 level"), as a list of one
+// place: the cell with the figure, or the first one with a part of it.
+function placeInRow(line, { words, figure }) {
+  if (!words.includes('|') || line.text.search(pattern(words)) === -1) return [];
+  return figure.split('|').map(oneLine).filter(Boolean).flatMap(part => placesIn(line, pattern(part))).slice(0, 1);
+}
+
 // Where the text has each claim: Map of claim -> { from, to }. Its own line comes first. When that was changed, it's any
 // other place with its words that isn't a claim of its own.
 function placesOf(claims, doc) {
@@ -21,14 +28,13 @@ function placesOf(claims, doc) {
   const places = new Map();
   for (const claim of claims) {
     const line = lines.find(l => l.text === claim.line);
-    // The words may be spread over several cells of a row: then it's the cell with the figure.
-    const at = line && [claim.words, claim.figure].flatMap(words => placesIn(line, pattern(words)))[0];
+    const at = line && [...placeInRow(line, claim), ...[claim.words, claim.figure].flatMap(words => placesIn(line, pattern(words)))][0];
     if (at) places.set(claim, at);
   }
   const taken = [...places.values()];
   const isFree = (at) => !taken.some(other => overlap(at, other));
   for (const claim of claims.filter(c => !places.has(c))) {
-    const at = waysToFind(claim).flatMap(sought => lines.flatMap(line => placesIn(line, sought))).find(isFree);
+    const at = [...lines.flatMap(line => placeInRow(line, claim)), ...waysToFind(claim).flatMap(sought => lines.flatMap(line => placesIn(line, sought)))].find(isFree);
     if (at) places.set(claim, at);
   }
   return places;

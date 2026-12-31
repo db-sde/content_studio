@@ -1,6 +1,7 @@
 import { getDb } from '../db/index.js';
 import { withTransaction } from '../db/pgPool.js';
-import { DRAFTING_STAGES, MAX_DRAFTING_TRIES } from '../../src/config/blogs.js';
+import { postStatus } from './blogWordpressRepo.js';
+import { DRAFTING_STAGES, MAX_DRAFTING_TRIES, isInWordPress } from '../../src/config/blogs.js';
 
 // Automated blogs (migration 026). What a stage means and who may move a blog is in src/config/blogs.js.
 
@@ -32,7 +33,8 @@ function startOfMonth(now = new Date()) {
 
 let listCache = { fingerprint: null, list: null };
 
-// Every blog as the board shows it, without its text, and what its AI calls used per model: { blogs, usage }.
+// Every blog as the board shows it, without its text, what its AI calls used per model, and how many went live this month:
+// { blogs, usage, publishedThisMonth }.
 // `usage` says which of it is from this month. Polled by every open board, so one small question first: has
 // anything changed? The same answer is the same object.
 export async function listBlogs() {
@@ -42,6 +44,7 @@ export async function listBlogs() {
     SELECT
       (SELECT md5(string_agg(id || ':' || xmin::text, ',' ORDER BY id)) FROM blogs) AS blogs_fp,
       (SELECT md5(string_agg(blog_id || ':' || xmin::text, ',' ORDER BY blog_id)) FROM blog_docs) AS docs_fp,
+      (SELECT md5(string_agg(blog_id || ':' || xmin::text, ',' ORDER BY blog_id)) FROM blog_wordpress) AS posts_fp,
       (SELECT md5(string_agg(blog_id || ':' || xmin::text, ',' ORDER BY blog_id)) FROM blog_drafting) AS drafting_fp,
       (SELECT md5(string_agg(blog_id || kind || ':' || xmin::text, ',' ORDER BY blog_id, kind)) FROM blog_checks) AS checks_fp,
       (SELECT md5(string_agg(id::text || ':' || name, ',' ORDER BY id)) FROM users) AS users_fp,
@@ -58,11 +61,13 @@ export async function listBlogs() {
         d.problem AS doc_problem, d.sheet_problem, d.drive_hash IS NOT NULL AS doc_changed, w.doing, w.problem AS draft_problem, w.problem IS NOT NULL AND w.tries >= $1 AS draft_stopped,
         c.checked_at IS NOT NULL AS facts_checked, c.to_look_at AS facts_to_look_at, c.text_key IS DISTINCT FROM ${textKey('b')} AS text_changed,
         CASE WHEN o.to_look_at > 0 THEN CASE WHEN o.text_key = ${wordingKey('b')} THEN o.to_look_at ELSE 0 END ELSE 0 END AS parts_repeated,
-        p.percent AS copied_percent, p.percent > s.copyscape_limit AS copied_over, CASE WHEN p.percent IS NOT NULL THEN p.text_key IS DISTINCT FROM ${bodyKey('b')} END AS copied_changed
+        p.percent AS copied_percent, p.percent > s.copyscape_limit AS copied_over, CASE WHEN p.percent IS NOT NULL THEN p.text_key IS DISTINCT FROM ${bodyKey('b')} END AS copied_changed,
+        to_jsonb(x) AS post
       FROM blogs b LEFT JOIN users editor ON editor.id = b.updated_by_user_id LEFT JOIN users senior ON senior.id = b.senior_user_id
         LEFT JOIN blog_docs d ON d.blog_id = b.id LEFT JOIN blog_drafting w ON w.blog_id = b.id AND b.stage = ANY($2::text[])
         LEFT JOIN blog_checks c ON c.blog_id = b.id AND c.kind = 'facts' LEFT JOIN blog_checks o ON o.blog_id = b.id AND o.kind = 'overlap'
         LEFT JOIN (SELECT blog_id, text_key, (result->>'percent')::float8 AS percent FROM blog_checks WHERE kind = 'copies') p ON p.blog_id = b.id
+        LEFT JOIN blog_wordpress x ON x.blog_id = b.id AND b.stage IN ('wp_draft', 'published')
         CROSS JOIN blog_settings s
       ORDER BY b.updated_at DESC, b.id DESC
     `, [MAX_DRAFTING_TRIES, DRAFTING_STAGES]),
@@ -74,7 +79,8 @@ export async function listBlogs() {
       GROUP BY 1, 2, 3
     `, [monthStart])
   ]);
-  listCache = { fingerprint, list: { blogs, usage } };
+  const publishedThisMonth = blogs.filter(({ stage, post }) => stage === 'published' && post?.published_at >= monthStart).length;
+  listCache = { fingerprint, list: { blogs: blogs.map(blog => ({ ...blog, post: postStatus(blog.post) })), usage, publishedThisMonth } };
   return listCache.list;
 }
 
@@ -83,7 +89,7 @@ export async function listBlogs() {
 const WORDS_OF_BODY = `regexp_replace(regexp_replace(replace(b.body, chr(160), ' '), '</?(?:a|span|strong|em)(?:\\s[^>]*)?>', '', 'g'), '<[^>]+>', ' ', 'g')`;
 let reviewCache = { blogs: null, items: null };
 
-// The blogs that wait for the Admin, and the approved ones that wait for WordPress. Polled by an open phone.
+// The blogs that wait for the Admin, and the approved ones on their way to the website. Polled by an open phone.
 export async function listBlogsToReview() {
   const { blogs } = await listBlogs();
   if (reviewCache.blogs === blogs) return reviewCache.items;
@@ -199,11 +205,19 @@ export async function freeSlug(slug, id) {
 }
 
 // Moves a blog to another stage and tells whoever has it next, both or neither. Returns 'moved', or why not: 'blog'
-// (someone else saved or moved it in the meantime; with `whenIdle` also when Content Studio is working on it) or 'doc'
-// (with `docPulledIn`: someone changed its Google Doc, and that isn't pulled in yet). `changes`: what else is new in the
+// (someone else saved or moved it in the meantime; with `whenIdle` also when Content Studio is working on it), 'doc'
+// (with `docPulledIn`: someone changed its Google Doc, and that isn't pulled in yet), or with `notInWordPress`: 'post'
+// (WordPress has it) or 'sending' (it's on its way there at this moment). `changes`: what else is new in the
 // blog. `event`: what Activity should say about it when nobody is notified (draft_events).
-export async function moveBlog(id, { version, from, to, userId, seniorId = null, rejectionReason = '', notification = null, event = null, whenIdle = false, docPulledIn = false, changes = {} }) {
+export async function moveBlog(id, { version, from, to, userId, seniorId = null, rejectionReason = '', notification = null, event = null, whenIdle = false, docPulledIn = false, notInWordPress = false, changes = {} }) {
   return withTransaction(async (client) => {
+    if (notInWordPress) {
+      // The blog is locked before its post is looked at: a run of the job that takes it on does the same (claimBlogPost).
+      await client.query('SELECT 1 FROM blogs WHERE id = $1 FOR UPDATE', [id]);
+      const { rows: [post] } = await client.query('SELECT post_id, post_status, busy_until >= iso_now() AS busy FROM blog_wordpress WHERE blog_id = $1', [id]);
+      if (post?.busy) return 'sending';
+      if (isInWordPress(post)) return 'post';
+    }
     if (docPulledIn && (await client.query('SELECT 1 FROM blog_docs WHERE blog_id = $1 AND drive_hash IS NOT NULL', [id])).rows.length) return 'doc';
     const { rows } = await client.query(`
       UPDATE blogs SET stage = $4, senior_user_id = COALESCE($5::int, senior_user_id), rejection_reason = $6,
@@ -213,6 +227,8 @@ export async function moveBlog(id, { version, from, to, userId, seniorId = null,
       RETURNING id
     `, [id, version, from, to, seniorId, rejectionReason, userId, whenIdle]);
     if (!rows.length) return 'blog';
+    // Approved again, it gets a new draft.
+    if (notInWordPress) await client.query('DELETE FROM blog_wordpress WHERE blog_id = $1', [id]);
     if (Object.keys(changes).length) await saveBlog(id, { version: version + 1, stage: to, changes, userId }, client);
     if (notification) {
       await client.query('INSERT INTO notifications (blog_id, type, message, created_by_user_id, recipient_role) VALUES ($1, $2, $3, $4, $5)',

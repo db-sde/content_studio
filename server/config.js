@@ -86,7 +86,16 @@ export const config = {
     // drive (or a folder in one) they go in. Only a shared drive works: a login for programs can't own files.
     folderId: (process.env.BLOGS_FOLDER_ID || '').trim(),
     // Whether each blog gets a row in the content sheet, too. The job's login has to be an Editor of the sheet for that.
-    sheetRows: isOn('BLOG_SHEET_ROWS')
+    sheetRows: isOn('BLOG_SHEET_ROWS'),
+    // The website where an approved blog becomes a draft (server/blogWordpress/send.js). The same job makes it. Apart from
+    // `wordpress` below, which is for the pages: so blogs have a login of their own, and can go to another website. Off
+    // unless all three are set.
+    wordpress: {
+      siteUrl: (process.env.BLOG_WORDPRESS_SITE_URL || '').trim().replace(/\/+$/, ''),
+      appUser: (process.env.BLOG_WORDPRESS_APP_USER || '').trim(),
+      appPassword: (process.env.BLOG_WORDPRESS_APP_PASSWORD || '').trim(),
+      settings: 'BLOG_WORDPRESS'
+    }
   },
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',
@@ -117,6 +126,7 @@ export const config = {
     siteUrl: (process.env.WORDPRESS_SITE_URL || '').replace(/\/+$/, ''),
     appUser: process.env.WORDPRESS_APP_USER || '',
     appPassword: process.env.WORDPRESS_APP_PASSWORD || '',
+    settings: 'WORDPRESS', // what the names of its settings start with
     // REST bases of the site's custom post types (wp-json/wp/v2/<slug>). The defaults are the
     // DegreeBaba site's own, as listed by its wp-json/wp/v2/types.
     postTypeSlugs: {

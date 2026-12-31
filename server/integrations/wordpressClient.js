@@ -10,8 +10,8 @@ import { decodeText } from '../../src/config/textEntities.js';
 // (WP Admin > Users > profile > Application Passwords) via HTTP Basic auth — this is WordPress's
 // own supported mechanism for this exact use case (a script publishing on a user's behalf) and
 // needs no plugin beyond WordPress core (5.6+).
-function authHeader() {
-  const token = Buffer.from(`${config.wordpress.appUser}:${config.wordpress.appPassword}`).toString('base64');
+function authHeader({ appUser, appPassword }) {
+  const token = Buffer.from(`${appUser}:${appPassword}`).toString('base64');
   return `Basic ${token}`;
 }
 
@@ -28,6 +28,7 @@ function postTypeSlug(pageType) {
 // nothing to do with it.
 export function explainWordPressError(status, body, slug, via = {}) {
   const code = body?.code;
+  const [user, password] = [`${via.settings || 'WORDPRESS'}_APP_USER`, `${via.settings || 'WORDPRESS'}_APP_PASSWORD`];
   if (!code && (status === 401 || status === 403 || status === 429 || status === 503)) {
     const ray = via.cfRay ? ` Cloudflare ray ID: ${via.cfRay}.` : '';
     return `The request was blocked before it reached WordPress (${status}${via.cfMitigated ? `, Cloudflare ${via.cfMitigated}` : ''}) - ` +
@@ -40,17 +41,17 @@ export function explainWordPressError(status, body, slug, via = {}) {
   // site that includes a wrong application password (it doesn't say "incorrect password"), so
   // the credentials are the first thing to check, the Authorization header the second.
   if (code === 'rest_not_logged_in' || (status === 401 && code === 'rest_cannot_create')) {
-    return 'WordPress did not accept the login. Most often WORDPRESS_APP_USER / WORDPRESS_APP_PASSWORD on the server ' +
+    return `WordPress did not accept the login. Most often ${user} / ${password} on the server ` +
       "don't match: the user must be the WordPress login username, and the password an Application Password created for " +
       'that same user (WP Admin > Users > Profile > Application Passwords). If they do match, the site\'s server may be ' +
       'dropping the "Authorization" header (WP Admin > Tools > Site Health shows whether it arrives). Nothing was published.';
   }
   if (code === 'invalid_username' || code === 'incorrect_password' || code === 'application_passwords_disabled') {
-    return `WordPress refused the login (${code}). Check WORDPRESS_APP_USER and WORDPRESS_APP_PASSWORD on the server - ` +
+    return `WordPress refused the login (${code}). Check ${user} and ${password} on the server - ` +
       'the password must be an Application Password from WP Admin > Users > Profile, not the normal login password. Nothing was published.';
   }
   if (code === 'rest_cannot_create' || code === 'rest_cannot_edit' || code === 'rest_cannot_publish') {
-    return `WordPress logged in as WORDPRESS_APP_USER but won't let that user publish "${slug}" pages (${code}). ` +
+    return `WordPress logged in as ${user} but won't let that user publish "${slug}" pages (${code}). ` +
       "Check the user's role, and that this post type's capabilities allow it. Nothing was published.";
   }
   if (code === 'rest_invalid_param') {
@@ -119,9 +120,10 @@ const isCloudflareChallenge = (res) => Boolean(res.headers['cf-mitigated'])
   || ([403, 429, 503].includes(res.status) && res.headers.server === 'cloudflare' && !/^\s*[{[]/.test(res.text));
 
 // `json`: a JSON body. `body` + `headers`: a raw body (a file for the media library) with its own
-// Content-Type / Content-Disposition.
-async function wpRequest(method, path, { json, body: rawBody, headers: extraHeaders = {}, slug } = {}) {
-  const url = `${config.wordpress.siteUrl}/wp-json/wp/v2/${path}`;
+// Content-Type / Content-Disposition. `site`: which website, with its login: the pages' own, or the blogs'
+// (config.blogs.wordpress, see wordpressPosts.js). `api`: whose part of the REST API, WordPress's own or a plugin's.
+export async function wpRequest(method, path, { json, body: rawBody, headers: extraHeaders = {}, slug, site = config.wordpress, api = 'wp/v2' } = {}) {
+  const url = `${site.siteUrl}/wp-json/${api}/${path}`;
   const payload = rawBody !== undefined ? rawBody : json === undefined ? undefined : JSON.stringify(json);
   const send = async () => {
     try {
@@ -131,7 +133,7 @@ async function wpRequest(method, path, { json, body: rawBody, headers: extraHead
           ...(json === undefined || rawBody !== undefined ? {} : { 'Content-Type': 'application/json' }),
           ...extraHeaders,
           Accept: '*/*',
-          Authorization: authHeader(),
+          Authorization: authHeader(site),
           // Named, so the site's firewall/Cloudflare rules can recognise and allow it.
           'User-Agent': USER_AGENT,
           // Set explicitly so a body goes as one sized message, not chunked.
@@ -163,7 +165,7 @@ async function wpRequest(method, path, { json, body: rawBody, headers: extraHead
   try { body = JSON.parse(text); } catch { /* not JSON: didn't come from WordPress (see explainWordPressError) */ }
 
   if (res.status < 200 || res.status > 299) {
-    const via = { server: res.headers.server || null, cfRay: res.headers['cf-ray'] || null, cfMitigated: res.headers['cf-mitigated'] || null };
+    const via = { server: res.headers.server || null, cfRay: res.headers['cf-ray'] || null, cfMitigated: res.headers['cf-mitigated'] || null, settings: site.settings };
     // Everything the site's host needs to find the block in their own logs.
     console.error(`[wordpress] ${res.status} from ${method} ${url}: code=${body?.code || '-'} server=${via.server || '-'} cf-ray=${via.cfRay || '-'} cf-mitigated=${via.cfMitigated || '-'} body=${text.replace(/\s+/g, ' ').slice(0, 300)}`);
     throw new WordPressError(explainWordPressError(res.status, body, slug || path.split('/')[0], via), { status: res.status, code: body?.code, body });
@@ -493,10 +495,10 @@ export async function publishDraftToWordPress({ pageType, title, acfFields, exis
   }
 }
 
-// Which site pages go to: { host, staging }. Only an address that says so counts as staging - any
+// Which site this is: { host, staging }; the one pages go to, unless told otherwise. Only an address that says so counts as staging - any
 // other is taken for the live site, the safer mistake to make on a publish button.
-export function wordpressSite() {
-  const host = config.wordpress.siteUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+export function wordpressSite(siteUrl = config.wordpress.siteUrl) {
+  const host = siteUrl.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
   // Never by its ending: degreebaba.dev could well be a live site.
   return { host, staging: /(^|[.-])(staging|stage|stg|test|dev|sandbox|preview)[.-]/i.test(host) || /^(localhost|127\.)/i.test(host) };
 }

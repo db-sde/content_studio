@@ -15,7 +15,7 @@ import { TopicPage } from './TopicPage';
 import { link } from './styles';
 
 // One blog: its topic page until it's written, a page that says how far it is while Content Studio writes it, then the
-// editor. The Admin first gets the review page for one that's sent to them, and opens the editor from there.
+// editor. The Admin gets the review page from the moment it's sent to them, and opens the editor from there.
 function BlogScreen({ id, role, onBack }) {
   const [blog, setBlog] = useState(null);
   const [error, setError] = useState('');
@@ -51,7 +51,7 @@ function BlogScreen({ id, role, onBack }) {
   }
   const page = { blog, role, onBack, onMoved: moved, onReload: reload };
   if (DRAFTING_STAGES.includes(blog.stage)) return <DraftingPage key={opened} {...page} />;
-  const forReview = role === 'admin' && ['admin_review', 'wp_draft'].includes(blog.stage);
+  const forReview = role === 'admin' && ['admin_review', 'wp_draft', 'published'].includes(blog.stage);
   if (forReview && !editing) return <ReviewPage key={opened} {...page} onEdit={() => setEditing(true)} />;
   const backToReview = forReview ? async () => { show(await getBlog(id)); setEditing(false); } : null;
   return ['topic_suggested', 'topic_approved', 'rejected'].includes(blog.stage) ? <TopicPage key={opened} {...page} /> : <BlogEditor key={opened} {...page} onReview={backToReview} />;
@@ -80,7 +80,7 @@ export function BlogsHome({ user, today, openBlogId, onOpenBlog, onOpenDraft }) 
           <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}{tabButton('style', 'Style learning')}{tabButton('settings', 'Settings')}</div>
         </div>
       )}
-      {tab === 'knowledge-base' && <KnowledgeBasePanel onOpenDraft={onOpenDraft} />}
+      {tab === 'knowledge-base' && <KnowledgeBasePanel onOpenDraft={onOpenDraft} onOpenBlog={onOpenBlog} />}
       {tab === 'style' && <StyleTab onOpen={onOpenBlog} />}
       {tab === 'settings' && <SettingsTab />}
       {tab === 'pipeline' && <Board user={user} today={today} onOpen={onOpenBlog} onAdd={() => setAdding(true)} />}

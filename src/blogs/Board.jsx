@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { BLOG_STAGES, BLOG_STEPS, DRAFTING_STAGES, mayWorkOnBlogs } from '../config/blogs';
-import { listBlogs, tryDraftingAgain } from '../services/blogsClient';
+import { BLOGS_A_MONTH, BLOG_STAGES, BLOG_STEPS, DRAFTING_STAGES, mayWorkOnBlogs } from '../config/blogs';
+import { listBlogs, lookAtWordPress, tryDraftingAgain } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
-import { BOARD_TABS, copiesLine, draftingLine, factsLine, repeatsLine, waitsForUser, withWhom } from './boardRules';
+import { BOARD_TABS, copiesLine, draftingLine, factsLine, paceLine, repeatsLine, stageLabel, waitsForUser, withWhom, wordpressLine } from './boardRules';
+import { PublishDialog } from './PublishDialog';
+import { WordPressDrafts } from './WordPressDrafts';
 import { card, input, link, primaryButton, rupees, secondaryButton, td, th } from './styles';
 
 function Figure({ label, value, children }) {
@@ -17,8 +19,10 @@ function Figure({ label, value, children }) {
   );
 }
 
-function Stage({ stage }) {
-  const { label, step } = BLOG_STAGES[stage];
+function Stage({ blog }) {
+  const { stage } = blog;
+  const { step } = BLOG_STAGES[stage];
+  const label = stageLabel(blog);
   if (stage === 'rejected') return <span className="text-danger font-semibold">{label}</span>;
   return (
     <div className="w-36">
@@ -30,19 +34,43 @@ function Stage({ stage }) {
   );
 }
 
+// Where an approved blog is on its way to WordPress.
+function OnItsWay({ blog }) {
+  const line = wordpressLine(blog);
+  return line && <p title={line.text} className={`mt-0.5 text-[11px] ${line.look ? 'text-danger' : 'text-muted'}`}>{line.short}</p>;
+}
+
 // Every blog and where it is. `today`: today's AI spending and its limit, as the home screen shows them.
 export function Board({ user, today, onOpen, onAdd }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('all');
   const [senior, setSenior] = useState('');
+  const [wordpressProblem, setWordpressProblem] = useState('');
+  const [publishing, setPublishing] = useState(null);
 
+  const load = async () => {
+    const next = await listBlogs();
+    setData(next);
+    setError('');
+    return next.blogs;
+  };
   const refresh = async () => {
+    let now;
     try {
-      setData(await listBlogs());
-      setError('');
+      now = await load();
     } catch (e) {
       setError(e.message);
+      return;
+    }
+    // People work on the approved ones in WordPress: what they did there since.
+    if (user.role !== 'admin' || !now.some(b => b.stage === 'wp_draft' && b.post?.status)) return;
+    try {
+      const { changed } = await lookAtWordPress();
+      setWordpressProblem('');
+      if (changed) await load();
+    } catch (e) {
+      setWordpressProblem(e.message);
     }
   };
   useActivePolling(refresh, LIST_POLL_INTERVAL_MS);
@@ -83,7 +111,7 @@ export function Board({ user, today, onOpen, onAdd }) {
       {data && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Figure label="In review" value={blogs.filter(b => ['senior_review', 'admin_review'].includes(b.stage)).length}>with a Senior or the Admin</Figure>
+            <Figure label="Published this month" value={<>{data.publishedThisMonth} <span className="text-sm font-semibold text-muted">/ {BLOGS_A_MONTH}</span></>}>{paceLine(data.publishedThisMonth)}</Figure>
             <Figure label="Waiting on you" value={waiting.length}>{waiting.length ? 'listed below' : 'nothing right now'}</Figure>
             <Figure label="Topics to approve" value={topics}>by a Senior or the Admin</Figure>
             <Figure label="AI cost of blogs this month" value={rupees(data.costThisMonthInr)}>
@@ -99,9 +127,10 @@ export function Board({ user, today, onOpen, onAdd }) {
                   <li key={blog.id} className="flex flex-wrap items-center gap-4 px-5 py-3 border-t border-border text-xs">
                     <div className="flex-1 min-w-64">
                       <p className="font-semibold text-navy">{blog.name}</p>
-                      <p className="text-muted mt-0.5">{BLOG_STAGES[blog.stage].label} · {blog.draft_stopped ? blog.draft_problem : `last changed by ${blog.updated_by_name}, ${timeAgo(blog.updated_at)}`}</p>
+                      <p className="text-muted mt-0.5">{stageLabel(blog)} · {blog.draft_stopped ? blog.draft_problem : wordpressLine(blog)?.text || `last changed by ${blog.updated_by_name}, ${timeAgo(blog.updated_at)}`}</p>
                     </div>
-                    <button type="button" className={secondaryButton} aria-label={`Open ${blog.name}`} onClick={() => onOpen(blog.id)}>{blog.draft_stopped ? 'Open' : 'Review'}</button>
+                    <button type="button" className={secondaryButton} aria-label={`Open ${blog.name}`} onClick={() => onOpen(blog.id)}>{blog.draft_stopped || blog.stage === 'wp_draft' ? 'Open' : 'Review'}</button>
+                    {wordpressLine(blog)?.ready && <button type="button" className={primaryButton} aria-label={`Publish ${blog.name}`} onClick={() => setPublishing(blog)}>Publish</button>}
                   </li>
                 ))}
               </ul>
@@ -128,6 +157,8 @@ export function Board({ user, today, onOpen, onAdd }) {
             </div>
             {shown.length === 0 ? (
               <p className="px-5 pb-5 text-xs text-muted">{blogs.length ? 'No blogs here.' : mayOpen ? <>No blogs yet. <button type="button" className={link} onClick={onAdd}>Add the first topic</button></> : 'No blogs yet.'}</p>
+            ) : tab === 'wordpress' ? (
+              <WordPressDrafts blogs={shown} user={user} title={title} problem={wordpressProblem} onPublish={setPublishing} />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px]">
@@ -150,7 +181,9 @@ export function Board({ user, today, onOpen, onAdd }) {
                           {!blog.doc_problem && blog.doc_changed && <p className="mt-0.5 text-[11px] text-orange">Changed in Google Drive</p>}
                         </td>
                         <td className={td}>
-                          <Stage stage={blog.stage} />
+                          <Stage blog={blog} />
+                          <OnItsWay blog={blog} />
+                          {blog.stage === 'published' && blog.post?.address && <p className="mt-0.5 text-[11px]"><a className={link} href={blog.post.address} target="_blank" rel="noreferrer" aria-label={`Open the page of ${blog.name}`}>Open the page</a></p>}
                           {DRAFTING_STAGES.includes(blog.stage) && blog.doing && <p className="mt-0.5 text-[11px] text-muted">{blog.doing}</p>}
                         </td>
                         <td className={`${td} whitespace-nowrap`}>{withWhom(blog, user)}</td>
@@ -170,6 +203,7 @@ export function Board({ user, today, onOpen, onAdd }) {
           </section>
         </>
       )}
+      {publishing && <PublishDialog blog={publishing} onClose={() => { setPublishing(null); refresh(); }} />}
     </div>
   );
 }

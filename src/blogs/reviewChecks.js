@@ -1,5 +1,6 @@
 import { listOf } from '../config/blogs.js';
 import { missingKeywords } from './blogText.js';
+import { NEXT_RUN } from './boardRules.js';
 import { copiesNow } from './copies.js';
 import { claimsNow } from './factCheck.js';
 import { repeatsNow } from './repeats.js';
@@ -8,10 +9,11 @@ import { linksNow } from './suggestedLinks.js';
 // The checks as the Admin sees them before approving a blog, on the computer (ReviewPage.jsx) and on the phone
 // (src/phone/BlogReviewScreen.jsx), and what approving it leads to.
 
-export const AFTER_APPROVAL = [
-  ['It waits for WordPress', 'Making the WordPress draft isn\'t built yet. Until it is, the blog waits here, and nothing goes live.'],
-  ['The writer adds images', 'They set categories and tags in WordPress.'],
-  ['You publish', 'The blog is then added to the knowledge base.']
+// [[what, more]], with `wordpressReady`: whether blogs have a website to go to yet.
+export const afterApproval = ({ wordpressReady }) => [
+  ['It becomes a draft in WordPress', wordpressReady ? `Content Studio does that ${NEXT_RUN}. Nothing goes live by it.` : 'Content Studio isn\'t connected to WordPress for blogs yet. Until it is, the blog waits here, and nothing goes live.'],
+  ['The writer adds images', 'That\'s done in WordPress. You set a category and tags there.'],
+  ['You publish', 'From here, once the draft has all of that. The blog is then added to the knowledge base.']
 ];
 
 const count = (n, one, more) => `${n} ${n === 1 ? one : more}`;

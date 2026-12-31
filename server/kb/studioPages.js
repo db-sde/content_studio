@@ -45,16 +45,18 @@ export async function syncStudioPages(draftId = null) {
 
 const plain = (html) => decodeText(htmlToText(html));
 
-// Rich text as Markdown: headings, lists and tables keep their shape.
-function richTextToMarkdown(html) {
+// Rich text as Markdown: headings, lists and tables keep their shape. Its headings are all below those of the page's sections,
+// unless they keep their own levels.
+export function htmlToMarkdown(html, { keepLevels = false } = {}) {
   return String(html ?? '')
+    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_, table) => {
       const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
         .map(([, row]) => [...row.matchAll(/<(td|th)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(([, , cell]) => plain(cell.replace(/<\/(?:p|li)>/gi, ' '))))
         .filter(cells => cells.length);
       return `\n\n${asTable(rows)}\n\n`;
     })
-    .replace(/<h[1-6]\b[^>]*>/gi, '\n\n### ')
+    .replace(/<h([1-6])\b[^>]*>/gi, (_, level) => `\n\n${'#'.repeat(keepLevels ? level : 3)} `)
     .replace(/<li\b[^>]*>(?:\s*<p\b[^>]*>)?/gi, '\n- ')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(?:p|div|h[1-6]|ul|ol)>/gi, '\n\n')
@@ -78,7 +80,7 @@ function fieldToMarkdown(field, value) {
     const only = (cells) => cells.filter((_, i) => used[i]);
     return asTable([only(field.subfields.map(s => s.label)), ...rows.map(only)]);
   }
-  const text = richTextToMarkdown(value);
+  const text = htmlToMarkdown(value);
   return text && ['TEXT_INPUT', 'UNIVERSITY'].includes(field.type) ? `${field.label}: ${text}` : text;
 }
 
