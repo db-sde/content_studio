@@ -47,12 +47,14 @@ function failed(message) {
 // The rules for everything that's written for a blog, a whole draft too (blogDraft.js).
 export const FACT_RULES = `- Every fee, ranking, accreditation, approval, duration, eligibility or placement figure must be in <facts>, for that same university and program. Write it as it is written there.
 - When <facts> has several values for the same thing, such as a fee per payment plan, page_says is the sentence each one comes from. Say which plan or case the figure is for.
+- An eligibility fact may be only one of several ways to get in. Write who can apply, but never that a degree isn't accepted because <facts> doesn't list it.
 - <pages> are passages of our own pages. Use them for explanations, not for figures.
-- <pages_disagree> lists facts on which our pages contradict each other. Don't mention those figures at all.
+- <pages_disagree> lists facts on which our pages contradict each other. Don't mention those figures at all. When you rank universities by such a figure, or say which is the cheapest, the ones in <pages_disagree> are missing: say that you compare only the universities named here, and never that these are the lowest, or which one comes next.
+- The reader knows nothing of <facts> and <pages>: never write "our page says".
 - If a figure you'd like isn't in <facts>, write the section without it. Never guess, and never write that it is missing.`;
 export const HTML_RULES = `- Tags: <p>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <a href>, and <table> with <tr>, <th>, <td>. Use a table only to compare things.
 - Put <span data-locked="fact"> around each figure or approval you took from <facts>, and only around those few words.
-- Put <span data-locked="keyword"> around a keyword from <blog> where you use it word for word. Use one only where it reads naturally.`;
+- Put <span data-locked="keyword"> around a keyword from <blog> where you use it word for word. Use one only where it reads naturally, and with the capitals it has in a normal sentence: "NMIMS online MBA fees", not "nmims online mba fees".`;
 
 export const buildSystemPrompt = (style) => `You write for DegreeBaba, a website that helps students in India choose online and distance degrees. You rewrite ONE section of a blog. A person compares your text with the old one and picks.
 

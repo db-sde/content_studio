@@ -199,6 +199,8 @@ export async function listFactsForWriting({ pageIds, programIds, everywhereIds =
 // has it (the ones a person checked first), without the ones that have no source. `values`: also the facts of these
 // universities' other courses that have one of these values. `everywhereIds` and `types` as above. Of what our pages
 // disagree on, every side is there; `thing` is the same for all of them.
+// A text may name so many universities that there are more facts than `limit`. The first ones are then what these
+// universities say about the programs in `everywhereIds`, then what they say about themselves (NAAC, NIRF).
 export async function listFactsToCompare({ universityIds, programIds, values = [], everywhereIds = [], types = [], limit = 400 }) {
   const db = await getDb();
   const { rows } = await db.query(`${WITH_STATUS}, wanted AS (
@@ -218,7 +220,8 @@ export async function listFactsToCompare({ universityIds, programIds, values = [
         'checkedAt', c.checked_at, 'checkedBy', u.name) ORDER BY c.checked_at IS NULL, c.specialization IS NOT NULL, c.source_page_id) AS pages
     FROM compared c JOIN universities un ON un.id = c.university_id LEFT JOIN users u ON u.id = c.checked_by_user_id
     GROUP BY un.short_name, c.subject, c.mode, c.program, c.specialization, c.fact_type, c.unit_or_period, c.of_year, c.normalized_value
-    ORDER BY bool_or(c.named) DESC, bool_or(c.university_id = ANY($1::int[])) DESC, c.specialization IS NOT NULL, c.subject, c.specialization,
+    ORDER BY bool_or(c.named) DESC, min(CASE WHEN c.university_id <> ALL($1::int[]) THEN 3 WHEN c.program_id = ANY($4::int[]) THEN 0 WHEN c.program_id IS NULL THEN 1 ELSE 2 END),
+      c.specialization IS NOT NULL, c.subject, c.specialization,
       c.fact_type, c.unit_or_period, c.of_year, c.normalized_value
     LIMIT $6
   `, [universityIds, programIds, values, everywhereIds, types, limit]);

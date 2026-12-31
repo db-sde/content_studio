@@ -1,6 +1,6 @@
 // DataForSEO (server/integrations/dataForSeo.js), on this machine. `google(keyword)` gives what Google shows: { results: [url],
 // ask: [question], hidden: [url] } or null for nothing, and `page(url)` what's on a page: { headings: [], words: n }, or null when it
-// can't be read. An address is a link of Google's when the request doesn't ask to look it up; the `hidden` ones always are.
+// can't be read. For a keyword in `broken`, Google gives an error. An address is a link of Google's when the request doesn't ask to look it up; the `hidden` ones always are.
 // Its answers look like the ones in docs.dataforseo.com/v3.
 import express from 'express';
 import { config } from '../../server/config.js';
@@ -9,7 +9,7 @@ const PRICES = { search: 0.004, page: 0.00015 };
 const text = (n) => new Array(n).fill('word').join(' ');
 
 export async function startDataForSeo() {
-  const seo = { searches: [], pages: [], failures: [], google: () => null, page: () => null };
+  const seo = { searches: [], pages: [], failures: [], broken: [], google: () => null, page: () => null };
   const app = express();
   app.use(express.json());
   const answer = (code, message, result, cost) => ({
@@ -32,6 +32,7 @@ export async function startDataForSeo() {
       return res.status(status).json(status === 200 ? answer(code, 'Something is wrong.', null, 0) : { status_code: code, status_message: 'Something is wrong.', cost: 0, tasks: null });
     }
     if (isSearch) {
+      if (seo.broken.includes(task.keyword)) return res.json(answer(40101, 'Internal SE Server Error.', null, 0));
       const found = seo.google(task.keyword);
       if (!found) return res.json(answer(40102, 'No Search Results.', null, PRICES.search));
       const shown = (url) => (task.resolve_goto_urls === true && !found.hidden?.includes(url) ? url : `https://www.google.com/goto?url=${Buffer.from(url).toString('base64url')}`);

@@ -2,10 +2,13 @@ import { factName } from '../utils/knowledgeBaseFacts';
 import { timeAgo } from '../utils/notificationFormat';
 import { link, primaryButton, secondaryButton } from './styles';
 
-const PAGE_NAMES = { university: 'University page', course: 'Course page', specialization: 'Specialization page' };
+const PAGE_NAMES = {
+  university: 'University page', course: 'Course page', specialization: 'Specialization page', category: 'Category page', blog: 'Blog'
+};
 const PART_NAMES = { title: 'title', faq: 'FAQ', seo_title: 'SEO title', meta_description: 'meta description', summary: 'summary' };
 const STATUS = {
   matches: ['Matches', 'bg-green-soft text-green-success'],
+  on_page: ['On our page', 'bg-green-soft text-green-success'],
   linked: ['Source linked', 'bg-green-soft text-green-success'],
   differs: ['Doesn\'t match', 'bg-danger-soft text-danger'],
   conflict: ['Our pages disagree', 'bg-orange-soft text-orange'],
@@ -21,7 +24,7 @@ function Pages({ source: { pages, morePages } }) {
       {pages.map((page, i) => (
         <span key={i}>
           {i > 0 && ', '}
-          {PAGE_NAMES[page.type]}: {page.url ? <a className={link} href={page.url} target="_blank" rel="noreferrer">{page.title}</a> : page.title}
+          {PAGE_NAMES[page.type] || 'Page'}: {page.url ? <a className={link} href={page.url} target="_blank" rel="noreferrer">{page.title}</a> : page.title}
           {page.checkedAt && ` (checked by ${page.checkedBy || 'a person'}, ${dayOf(page.checkedAt)})`}
         </span>
       ))}
@@ -49,7 +52,7 @@ function Claim({ claim, onShow }) {
       <div className="mt-1 text-muted space-y-1">
         {status === 'differs' && reason && <p className="text-navy">{reason}</p>}
         {status === 'differs' && sources.map((source, i) => <p key={i}>{factLabel(source)}: <strong className="text-navy">{source.value}</strong> · <Pages source={source} /></p>)}
-        {status === 'matches' && sources.map((source, i) => <p key={i}><Pages source={source} /></p>)}
+        {['matches', 'on_page'].includes(status) && sources.map((source, i) => <p key={i}><Pages source={source} /></p>)}
         {status === 'conflict' && <Sides sources={sources} />}
         {status === 'no_source' && <p>{reason || 'None of our pages says this.'}</p>}
         {status === 'linked' && <p>None of our pages says this, but it links to a source.</p>}

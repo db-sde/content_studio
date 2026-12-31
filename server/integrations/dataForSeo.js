@@ -8,12 +8,13 @@ const PLACE = { location_code: 2356, language_code: 'en', device: 'desktop' };
 const TOP = 10;
 
 // `kind`: key (it didn't accept the login, or the balance is used up), unavailable (busy or can't be reached - worth
-// trying again later), refused.
+// trying again later), refused. `askAgain`: whether a second try right away makes sense.
 export class DataForSeoError extends Error {
-  constructor(message, kind) {
+  constructor(message, kind, { askAgain = kind === 'unavailable' } = {}) {
     super(message);
     this.name = 'DataForSeoError';
     this.kind = kind;
+    this.askAgain = askAgain;
   }
 }
 
@@ -29,12 +30,15 @@ export function __setDataForSeoRetryDelaysForTests(delays) {
 // answer to read.
 const OK = 20000;
 const NO_RESULTS = 40102;
+// Google gave it an error. It has tried several times itself by then, and doesn't charge for it.
+const GOOGLE_FAILED = 40101;
 function problemOf(code, said) {
   const message = String(said || 'no reason given').slice(0, 300);
   if (code === 40104) return new DataForSeoError('The DataForSEO account has to be verified first, on its website.', 'key');
   if ([40100, 401, 403].includes(code)) return new DataForSeoError('DataForSEO didn\'t accept the login in DATAFORSEO_LOGIN and DATAFORSEO_PASSWORD.', 'key');
   if ([40200, 40210, 402].includes(code)) return new DataForSeoError('The DataForSEO account has run out of credit.', 'key');
-  if ([40202, 40209, 429].includes(code) || (code >= 500 && code < 600) || code >= 50000) return new DataForSeoError(`DataForSEO is busy (${code}): ${message}`, 'unavailable');
+  if (code === GOOGLE_FAILED) return new DataForSeoError('Google gave DataForSEO an error in place of its results.', 'unavailable', { askAgain: false });
+  if ([40103, 40202, 40209, 429].includes(code) || (code >= 500 && code < 600) || code >= 50000) return new DataForSeoError(`DataForSEO is busy (${code}): ${message}`, 'unavailable');
   return new DataForSeoError(`DataForSEO refused the request (${code}): ${message}`, 'refused');
 }
 
@@ -53,14 +57,16 @@ async function request(path, task) {
     });
     body = await res.json().catch(() => null);
   } catch (e) {
-    throw new DataForSeoError(e.name === 'TimeoutError' ? 'DataForSEO didn\'t answer in time.' : `DataForSEO couldn't be reached (${e.message}).`, 'unavailable');
+    // It has had minutes for its answer, and what it does after that may be charged.
+    if (e.name === 'TimeoutError') throw new DataForSeoError('DataForSEO didn\'t answer in time.', 'unavailable', { askAgain: false });
+    throw new DataForSeoError(`DataForSEO couldn't be reached (${e.message}).`, 'unavailable');
   }
   if (!body?.status_code) throw problemOf(res.ok ? 500 : res.status, 'an answer that can\'t be read');
   const answered = body.status_code === OK ? body.tasks?.[0] : body;
   if (![OK, NO_RESULTS].includes(answered?.status_code)) throw problemOf(answered?.status_code ?? 500, answered?.status_message);
   return { result: answered.result?.[0] || null, costUsd: Number(body.cost) || 0 };
 }
-const patiently = (attempt) => withRetries(attempt, { delaysMs: retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
+const patiently = (attempt) => withRetries(attempt, { delaysMs: retryDelaysMs, canRetry: e => e.askAgain });
 
 const oneLine = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
 const isWebAddress = (url) => /^https?:\/\//i.test(url || '');

@@ -82,7 +82,7 @@ export const DRAFTING = [
   {
     stage: 'checks', next: 'senior_review',
     steps: ({ blog, done }) => [
-      { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog }) },
+      { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog, passages: done.material?.passages }) },
       { name: 'links', doing: 'Looking for pages to link to', run: () => suggestLinks({ blog }) },
       { name: 'overlap', doing: 'Comparing it with our own pages', run: () => findOverlap({ blog }) },
       ...copyscapeSteps({ blog, done })

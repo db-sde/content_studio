@@ -122,6 +122,9 @@ test('Claude gets our facts, and the parts share what stays the same', async () 
   assert.ok(introduction.body.messages[0].content[0].cache_control);
   assert.match(tagIn(exams.prompt, 'written_so_far'), /## NMIMS online MBA fees\nThe total is INR 1,79,000/);
   assert.match(exams.prompt, /About 450 words/, 'never longer than a section may be');
+  const check = claude.requests.at(-1);
+  assert.match(tagIn(check.prompt, 'pages'), /paid per semester/, 'the fact check gets the same pages');
+  assert.deepEqual(Object.keys(JSON.parse(tagIn(outline.prompt, 'pages'))[0]), ['page', 'heading', 'text'], 'without what only the app needs');
 });
 
 test('a part with a figure that isn\'t ours is written once more, and only once', async () => {
