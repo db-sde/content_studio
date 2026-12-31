@@ -4,7 +4,7 @@
 // same things.
 import { EMBEDDING_MODEL, embedTexts } from '../integrations/geminiEmbeddings.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
-import { findLivePages, findSections, recordKbUsage } from '../repositories/kbRepo.js';
+import { findLivePages, findSections, findSectionsToCompare, recordKbUsage } from '../repositories/kbRepo.js';
 import { programsEverywhere, readQuestion, subjectsIn } from './tagging.js';
 
 const MAX_QUESTION_CHARS = 1000;
@@ -53,6 +53,15 @@ export async function closestLivePages({ questions, text, without, limit }) {
   const { embeddings, inputTokens } = await embedTexts(questions.map(q => q.slice(0, MAX_QUESTION_CHARS)), { taskType: 'RETRIEVAL_QUERY' });
   await recordKbUsage({ step: 'search', model: EMBEDDING_MODEL, inputTokens });
   return findLivePages({ embeddings, universityIds, programIds, without, limit });
+}
+
+// The sections of our pages that may have the same wording as a text: the closest ones by meaning, for each of its parts
+// (`texts`), and the ones that share the most of its `phrases`, [{ part, words }]. Meaning alone isn't enough: our pages
+// are so alike that a copied paragraph is often in a section that isn't among the closest.
+export async function sectionsToCompare({ texts, phrases }) {
+  const { embeddings, inputTokens } = await embedTexts(texts, { taskType: 'RETRIEVAL_DOCUMENT' });
+  await recordKbUsage({ step: 'search', model: EMBEDDING_MODEL, inputTokens });
+  return findSectionsToCompare({ embeddings, phrases });
 }
 
 // Gives a function that says which universities a text names, by their ids.

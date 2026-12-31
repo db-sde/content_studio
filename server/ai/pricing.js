@@ -1,8 +1,9 @@
 import { config } from '../config.js';
 
-// Not a model: DataForSEO, which says itself what each request cost. That's logged in millionths of a dollar, as if they
-// were tokens (blogDrafting/google.js), so that it's in every total.
+// Not models: DataForSEO and Copyscape, which say themselves what each request cost. That's logged in millionths of a
+// dollar, as if they were tokens (blogDrafting/google.js, blogCopies.js), so that it's in every total.
 export const DATAFORSEO = 'dataforseo';
+export const COPYSCAPE = 'copyscape';
 
 // Reference USD rates, $ per 1M tokens — update alongside config.usdToInrRate when providers change
 // prices. Claude rates checked against platform.claude.com/docs/en/about-claude/pricing on
@@ -26,6 +27,7 @@ const RATES = {
   // The knowledge base's search (server/kb/): only what goes in is charged. Price checked 2026-12-28.
   'gemini-embedding-001': { inputPerMillion: 0.15, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   [DATAFORSEO]: { inputPerMillion: 0, outputPerMillion: 1.00, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
+  [COPYSCAPE]: { inputPerMillion: 0, outputPerMillion: 1.00, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   // Not a model: the free deterministic checks in ai/seoChecks.js (SEO title/meta rules, empty
   // output), logged alongside real evaluations so every generation still has one.
   'rules': { inputPerMillion: 0, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 }

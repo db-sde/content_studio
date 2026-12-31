@@ -7,6 +7,7 @@ import { AddTopic } from './AddTopic';
 import { BlogEditor } from './BlogEditor';
 import { Board } from './Board';
 import { DraftingPage } from './DraftingPage';
+import { SettingsTab } from './SettingsTab';
 import { TopicPage } from './TopicPage';
 import { link } from './styles';
 
@@ -78,12 +79,12 @@ export function BlogsHome({ user, today, openBlogId, onOpenBlog, onOpenDraft }) 
     <>
       {user.role === 'admin' && (
         <div className="max-w-6xl w-full mx-auto px-6 pt-6 -mb-2">
-          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}</div>
+          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}{tabButton('settings', 'Settings')}</div>
         </div>
       )}
-      {tab === 'knowledge-base' && user.role === 'admin'
-        ? <KnowledgeBasePanel onOpenDraft={onOpenDraft} />
-        : <Board user={user} today={today} onOpen={onOpenBlog} onAdd={() => setAdding(true)} />}
+      {tab === 'knowledge-base' && <KnowledgeBasePanel onOpenDraft={onOpenDraft} />}
+      {tab === 'settings' && <SettingsTab />}
+      {tab === 'pipeline' && <Board user={user} today={today} onOpen={onOpenBlog} onAdd={() => setAdding(true)} />}
     </>
   );
 }

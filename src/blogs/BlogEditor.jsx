@@ -3,17 +3,19 @@ import { EditorContent, createDocument, getHTMLFromFragment, useEditor, useEdito
 import { BLOG_STAGES, listOf, mayDo, mayEditBlog, missingIn } from '../config/blogs';
 import { readingTimeOf, wordCount } from '../config/summaryPages';
 import { useToast } from '../context/ToastContext';
-import { getBlogDoc, getDriveVersion, getFactCheck, getLinkSearch, rewriteSection, setLinkDropped, startFactCheck, startLinkSearch } from '../services/blogsClient';
+import { getBlogDoc, getCopyCheck, getDriveVersion, getFactCheck, getLinkSearch, getOverlapCheck, rewriteSection, setLinkDropped, startCopyCheck, startFactCheck, startLinkSearch, startOverlapCheck } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
 import { UNLOCK, blogExtensions, bodyOf, contentOf } from './blogExtensions';
-import { describeText } from './blogText';
+import { describeText, missingKeywords } from './blogText';
 import { BriefDialog } from './Brief';
 import { CompareDialog } from './CompareDialog';
+import { copiesNow } from './copies';
 import { CursorBar, EditorToolbar } from './EditorToolbar';
 import { claimsNow } from './factCheck';
 import { ChangedElsewhere, DocChanged, DocStatus, NoteDialog, Notes, SaveStatus, SheetProblem, StageBar } from './parts';
 import { RewriteDialog } from './RewriteDialog';
+import { repeatsNow } from './repeats';
 import { replaceSection, sectionAt } from './sections';
 import { SideTabs } from './SideTabs';
 import { card, link, primaryButton, rupees, secondaryButton } from './styles';
@@ -21,6 +23,7 @@ import { acceptLink, showSuggestions, suggestionsIn } from './suggestedLinks';
 import { useBlogSaver } from './useBlogSaver';
 import { useCheck } from './useCheck';
 
+const NO_REPEATS = { percent: 0, parts: [] };
 const EDITOR_PROPS = { attributes: { 'aria-label': 'Text of the blog', class: 'blog-text' } };
 
 function Outline({ editor, described, toDecide }) {
@@ -65,7 +68,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
     title: blog.title, keywords: blog.keywords, angle: blog.angle, faq: blog.faq, slug: blog.slug,
     seo_title: blog.seo_title, meta_description: blog.meta_description, summary: blog.summary
   }));
-  const { saver, state, savedAt, textKey, move, pull, check } = useBlogSaver(blog, { ...fields, body: blog.body });
+  const { saver, state, savedAt, keys, move, pull, check } = useBlogSaver(blog, { ...fields, body: blog.body });
   const [previewing, setPreviewing] = useState(false);
   const [dialog, setDialog] = useState(null);
   const [warned, setWarned] = useState(false);
@@ -76,6 +79,8 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
   const toast = useToast();
   const factCheck = useCheck(blog.factCheck, { start: () => check(startFactCheck), ask: () => getFactCheck(blog.id), onCost: setCostInr });
   const linkSearch = useCheck(blog.links, { start: () => check(startLinkSearch), ask: () => getLinkSearch(blog.id), onCost: setCostInr });
+  const overlap = useCheck(blog.overlap, { start: () => check(startOverlapCheck), ask: () => getOverlapCheck(blog.id), onCost: setCostInr });
+  const copies = useCheck(blog.copies, { start: () => check(startCopyCheck), ask: () => getCopyCheck(blog.id), onCost: setCostInr });
   // While Content Studio's own checks are switched off, what they found before is still shown, but they can't be made again.
   const offered = (search) => (blog.autoDrafts ? search : { ...search, again: null });
 
@@ -105,6 +110,12 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
   useEffect(() => { editor.view.dispatch(showSuggestions(editor.state.tr, suggested || [])); }, [editor, suggested]);
   const links = useEditorState({ editor, selector: ({ editor: e }) => suggestionsIn(e.state) });
   const toDecide = links.filter(l => l.status === 'open').length;
+  const compared = overlap.check?.result;
+  const repeats = useEditorState({ editor, selector: ({ editor: e }) => (compared ? repeatsNow(compared, e.state.doc, fields) : NO_REPEATS) });
+  // None when the rule didn't pick this draft.
+  const searched = copies.check?.result?.matches && copies.check.result;
+  const copied = useEditorState({ editor, selector: ({ editor: e }) => (searched ? copiesNow(searched, e.state.doc, blog.copyscape.limit) : null) });
+  const partsToLookAt = repeats.parts.filter(p => p.look).length;
 
   const set = (patch) => { setFields(now => ({ ...now, ...patch })); saver.change(patch); };
   const save = () => { saver.save().catch(() => {}); };
@@ -242,8 +253,10 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
           <div className="lg:col-start-2 xl:col-start-auto min-w-0">
             <SideTabs
               fields={fields} described={described} disabled={disabled} set={set} claims={claims} toLookAt={toLookAt}
-              factCheck={{ ...offered(factCheck), outdated: !!found && factCheck.check.textKey !== textKey }} onShow={showInText}
+              factCheck={{ ...offered(factCheck), outdated: !!found && factCheck.check.textKey !== keys.text }} onShow={showInText}
               links={links} toDecide={toDecide} linkSearch={offered(linkSearch)} onAcceptLink={l => editor.view.dispatch(acceptLink(editor.state, l))} onDropLink={dropLink}
+              overlap={{ ...overlap, outdated: !!compared && overlap.check.textKey !== keys.wording }} repeats={repeats} missing={missingKeywords(fields, described)}
+              copying={{ copies: { ...copies, outdated: !!searched && copies.check.textKey !== keys.body }, copied, copyscape: blog.copyscape, words: wordCount(described.text) }}
             />
           </div>
         )}
@@ -273,7 +286,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
       )}
       {dialog === 'send_to_admin' && (
         <NoteDialog
-          title="Send to Admin review?" hint={`${toLookAt ? `The fact check has ${toLookAt} ${toLookAt === 1 ? 'thing' : 'things'} to look at. ` : ''}${toDecide ? `${toDecide} suggested ${toDecide === 1 ? 'link isn\'t' : 'links aren\'t'} decided yet, so ${toDecide === 1 ? 'it isn\'t' : 'they aren\'t'} in the text. ` : ''}The Admin gets a notification. ${role === 'admin' ? 'You can still change the blog there.' : 'You can read the blog, but not change it, until it comes back.'}`} noteLabel="Note for the Admin" confirmLabel="Send"
+          title="Send to Admin review?" hint={`${toLookAt ? `The fact check has ${toLookAt} ${toLookAt === 1 ? 'thing' : 'things'} to look at. ` : ''}${toDecide ? `${toDecide} suggested ${toDecide === 1 ? 'link isn\'t' : 'links aren\'t'} decided yet, so ${toDecide === 1 ? 'it isn\'t' : 'they aren\'t'} in the text. ` : ''}${partsToLookAt ? `${partsToLookAt} ${partsToLookAt === 1 ? 'part repeats' : 'parts repeat'} text we already have. ` : ''}${copied?.look ? `${copied.percent}% of the text is on other websites, too. ` : ''}The Admin gets a notification. ${role === 'admin' ? 'You can still change the blog there.' : 'You can read the blog, but not change it, until it comes back.'}`} noteLabel="Note for the Admin" confirmLabel="Send"
           onConfirm={async note => onMoved(await move(dialog, note), dialog)} onClose={() => setDialog(null)}
         />
       )}

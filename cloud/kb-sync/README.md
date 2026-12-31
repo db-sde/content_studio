@@ -26,6 +26,8 @@ goes to sleep.
 5. In [Google Cloud Shell](https://shell.cloud.google.com), in the project's folder: `bash cloud/kb-sync/deploy.sh`. It
    asks for five keys, the same ones the server on Render has, and keeps them in Google's Secret Manager. With a
    `DATAFORSEO_LOGIN` in `settings.env` it also asks for that account's password for programs, which only this job needs.
+   With a `COPYSCAPE_USERNAME` it asks for that account's API key; the server on Render needs both, too, for the button in
+   the editor.
    It can be run again at any time.
 6. On Render, give the server `KB_SHEET_ID`, `KB_FOLDERS`, `GEMINI_API_KEY` and `KB_SYNC_JOB=true`. With the last one it
    leaves the reading to the job.

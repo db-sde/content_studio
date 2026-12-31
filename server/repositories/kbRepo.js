@@ -144,6 +144,34 @@ export async function countLivePages() {
   return rows[0].n;
 }
 
+// The sections of our pages to compare a text's wording with, each once: { pageId, title, type, wpUrl, driveFileId, text }.
+// They're the closest ones by meaning (`embeddings`: one for each part of the text), and the ones that have the most of its
+// `phrases`, [{ part, words }]. A phrase needs three words that say something: "it is one of the" is everywhere.
+export async function findSectionsToCompare({ embeddings, phrases, closest = 10, repeating = 5 }) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    WITH asked AS MATERIALIZED (
+      SELECT q.part, q.embedding::vector AS embedding FROM unnest($1::text[]) WITH ORDINALITY AS q(embedding, part)
+    ), distances AS MATERIALIZED (
+      SELECT asked.part, s.id, s.embedding <=> asked.embedding AS distance
+      FROM kb_sections s JOIN kb_pages p ON p.id = s.page_id CROSS JOIN asked WHERE p.status NOT IN ('removed', 'skipped')
+    ), alike AS (
+      SELECT id, row_number() OVER (PARTITION BY part ORDER BY distance, id) AS place FROM distances
+    ), phrases AS MATERIALIZED (
+      SELECT q.part, phraseto_tsquery('english', q.words) AS words FROM unnest($2::int[], $3::text[]) AS q(part, words)
+    ), shared AS (
+      SELECT s.id, row_number() OVER (PARTITION BY phrases.part ORDER BY count(*) DESC, s.id) AS place
+      FROM phrases JOIN kb_sections s ON s.search_words @@ phrases.words JOIN kb_pages p ON p.id = s.page_id
+      WHERE numnode(phrases.words) > 3 AND p.status NOT IN ('removed', 'skipped') GROUP BY phrases.part, s.id
+    ), chosen AS (
+      SELECT id FROM alike WHERE place <= $4 UNION SELECT id FROM shared WHERE place <= $5
+    )
+    SELECT p.id AS "pageId", p.title, p.page_type AS type, p.wp_url AS "wpUrl", p.drive_file_id AS "driveFileId", s.text
+    FROM chosen JOIN kb_sections s ON s.id = chosen.id JOIN kb_pages p ON p.id = s.page_id ORDER BY p.id, s.position
+  `, [embeddings.map(e => `[${e.join(',')}]`), phrases.map(p => p.part), phrases.map(p => p.words), closest, repeating]);
+  return rows;
+}
+
 // The live pages closest to any of several questions (`embeddings`), each question's best one first, then each one's
 // second best, and so on. The pages of these universities and programs come in between, the closest first. `without`:
 // addresses that aren't wanted, without a "/" at the end.

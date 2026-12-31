@@ -70,8 +70,8 @@ async function draftBlog(id, { drafting, stopAt }) {
     await giveBack(id, { run });
     return 'finished';
   } catch (e) {
-    // When Claude, Gemini or DataForSEO can't be reached, or an account has no credit, it isn't about this blog, and trying costs
-    // nothing: it goes on by itself once they work again.
+    // When Claude, Gemini, DataForSEO or Copyscape can't be reached, or an account has no credit, it isn't about this blog,
+    // and trying costs nothing: it goes on by itself once they work again.
     const counts = !['unavailable', 'key'].includes(e.kind);
     await giveBack(id, { run, problem: explainError(e, `drafting blog ${id}`), counts });
     return 'failed';
