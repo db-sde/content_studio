@@ -3,6 +3,8 @@ import { Plus, X } from 'lucide-react';
 import { slugOf } from '../config/blogs';
 import { SEO_TARGETS, lengthTone } from '../config/summaryPages';
 import { keywordUse } from './blogText';
+import { FactsTab } from './FactsTab';
+import { LinksTab } from './LinksTab';
 import { KeywordList } from './parts';
 import { card, input, label, link } from './styles';
 
@@ -97,9 +99,12 @@ const NotRun = ({ children }) => (
 
 const TABS = [['facts', 'Fact check'], ['links', 'Internal links'], ['checks', 'Checks'], ['keywords', 'Keywords'], ['seo', 'SEO']];
 
-// `described`: what blogText.js says about the text as it is now.
-export function SideTabs({ fields, described, disabled, set }) {
-  const [tab, setTab] = useState('keywords');
+// `described`: what blogText.js says about the text as it is now. `claims`: what factCheck.js says about it, of which
+// `toLookAt` need a person. `factCheck`: the check itself (useCheck.js). `links` and `linkSearch`: the same for the
+// suggested links (suggestedLinks.js), of which `toDecide` are open. `onShow`: shows a place in the text.
+export function SideTabs({ fields, described, disabled, set, claims, toLookAt, factCheck, links, toDecide, linkSearch, onShow, onAcceptLink, onDropLink }) {
+  const [tab, setTab] = useState('facts');
+  const waiting = { facts: [toLookAt, 'to look at'], links: [toDecide, 'to decide'] };
   return (
     <section className={`${card} p-4`} aria-label="About this blog">
       <div className="flex flex-wrap gap-x-3 border-b border-border mb-4">
@@ -108,12 +113,12 @@ export function SideTabs({ fields, described, disabled, set }) {
             key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}
             className={`pb-2 -mb-px text-xs font-semibold border-b-2 ${tab === key ? 'text-orange border-orange' : 'text-muted border-transparent hover:text-navy'}`}
           >
-            {name}
+            {name}{waiting[key]?.[0] > 0 && <span className="ml-1 px-1.5 rounded-full bg-orange-soft text-orange text-[11px]">{waiting[key][0]}<span className="sr-only"> {waiting[key][1]}</span></span>}
           </button>
         ))}
       </div>
-      {tab === 'facts' && <NotRun>Comparing every figure with the knowledge base comes in a later step. Until then, check fees, dates and approvals yourself.</NotRun>}
-      {tab === 'links' && <NotRun>Suggested links to your own pages come in a later step. Until then, add links with the link button above the text.</NotRun>}
+      {tab === 'facts' && <FactsTab factCheck={factCheck} claims={claims} disabled={disabled} onShow={claim => (claim.at ? onShow(claim.at) : setTab('seo'))} />}
+      {tab === 'links' && <LinksTab search={linkSearch} links={links} disabled={disabled} onShow={onShow} onAccept={onAcceptLink} onDrop={onDropLink} />}
       {tab === 'checks' && <NotRun>Copyscape, humanizing and the overlap check come in a later step.</NotRun>}
       {tab === 'keywords' && <KeywordsTab fields={fields} described={described} disabled={disabled} set={set} />}
       {tab === 'seo' && <SeoTab fields={fields} disabled={disabled} set={set} />}

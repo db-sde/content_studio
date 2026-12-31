@@ -49,6 +49,12 @@ export function DocStatus({ doc, version }) {
   return <span title={DRIVE_TIMES}>· Your newest changes go to the {open('Google Doc')} soon</span>;
 }
 
+// Its row in the team's content sheet: only worth a word when something is wrong with it.
+export function SheetProblem({ doc }) {
+  if (!doc?.sheetProblem) return null;
+  return <span className="text-danger">· Its row in the content sheet isn&apos;t up to date: {doc.sheetProblem} It&apos;s tried again by itself.</span>;
+}
+
 // Someone changed the Google Doc itself. `onPull` is for whoever may change the blog now; it may fail.
 export function DocChanged({ changed, onCompare, onPull }) {
   const [busy, setBusy] = useState(false);

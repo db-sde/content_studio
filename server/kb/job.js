@@ -1,6 +1,8 @@
-// What the job at Google does each time it runs (server/job.js, cloud/kb-sync/README.md): the blogs' Google Docs, then
-// one sync of the knowledge base.
+// What the job at Google does each time it runs (server/job.js, cloud/kb-sync/README.md): the blogs' Google Docs and
+// their rows in the content sheet, the drafts of approved topics, then one sync of the knowledge base.
+import { syncBlogRows } from '../blogDocs/sheet.js';
 import { syncBlogDocs } from '../blogDocs/sync.js';
+import { draftBlogs } from '../blogDrafting/run.js';
 import { getPool } from '../db/pgPool.js';
 import { listPendingMigrations } from '../db/migrate.js';
 import { knowledgeBaseConfigured } from './documents.js';
@@ -15,9 +17,16 @@ export async function runSyncJob() {
   // could fail, so a job that's ahead of the app waits.
   const pending = await listPendingMigrations(getPool());
   if (pending.length) return `The app hasn't made the database ready for this version yet (${pending.join(', ')}). Trying again at the next run.`;
-  // The blogs first: a full sync takes hours. Whatever goes wrong there doesn't stop the knowledge base.
-  const blogs = await syncBlogDocs().catch(e => explainError(e, 'the blogs\' Google Docs'));
+  // The blogs first: a full sync takes hours. Whatever goes wrong there doesn't stop the knowledge base. What people
+  // saved goes to Google Drive before the drafts are written, which takes minutes; the new drafts go there after that.
+  const saveDocs = async () => [
+    await syncBlogDocs().catch(e => explainError(e, 'the blogs\' Google Docs')),
+    await syncBlogRows().catch(e => explainError(e, 'the blogs\' rows in the content sheet'))
+  ].filter(Boolean).join(' ');
+  const saved = await saveDocs();
+  const drafts = await draftBlogs().catch(e => ({ finished: 0, log: explainError(e, 'drafting the blogs') }));
+  const draftsSaved = drafts.finished ? await saveDocs() : '';
   const { busy, problem } = await syncKnowledgeBase();
   const synced = problem ? `Synced, with a problem: ${problem}` : 'Synced.';
-  return [blogs, busy ? 'Another sync is still running.' : synced].filter(Boolean).join(' ');
+  return [saved, drafts.log, draftsSaved, busy ? 'Another sync is still running.' : synced].filter(Boolean).join(' ');
 }

@@ -203,7 +203,20 @@ export function readQuestion(question, { universities, programs }) {
   return { universityIds, programIds: asked.map(p => p.id), relatedProgramIds: related.map(p => p.id), topic };
 }
 
-// The same for a page that isn't a document: one on WordPress, or a draft, whose university was picked from
+// Every university a whole text names, and the programs it names of theirs, online and distance: { universityIds, programIds }.
+export function subjectsIn(text, { universities, programs }) {
+  const words = wordsOf(text.replace(/['’]s\b/gi, ''));
+  const universityIds = [...new Set(universitiesNamedIn(words, universities).map(s => s.item.id))];
+  const own = programs.filter(p => p.status === 'active' && universityIds.includes(p.universityId));
+  // Each name is looked for once, however many universities have it.
+  const namesIn = (names) => new Set(namedIn(words, [...new Set(names)], name => [name]).map(s => s.item));
+  const named = namesIn(own.map(p => universityNameKey(p.program)));
+  const wanted = own.filter(p => named.has(universityNameKey(p.program)));
+  const specializations = namesIn(wanted.filter(p => p.specialization).map(p => looseKey(p.specialization)));
+  return { universityIds, programIds: wanted.filter(p => !p.specialization || specializations.has(looseKey(p.specialization))).map(p => p.id) };
+}
+
+// What labelDocument says, for a page that isn't a document: one on WordPress, or a draft, whose university was picked from
 // the list. Returns { pageType, title, universityId, programId, labelProblem }.
 export function labelPage({ pageType, title, universityId = null }, lists) {
   const picked = lists.universities.find(u => u.id === universityId) || null;

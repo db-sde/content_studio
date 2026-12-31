@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { listOf, mayDo, mayEditBlog, missingIn } from '../config/blogs';
 import { useToast } from '../context/ToastContext';
+import { NEXT_RUN } from './boardRules';
 import { ChangedElsewhere, KeywordList, NoteDialog, SaveStatus, StageBar } from './parts';
 import { card, input, label, link, primaryButton, secondaryButton } from './styles';
 import { useBlogSaver } from './useBlogSaver';
@@ -38,7 +39,7 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
       <button type="button" className={`${link} text-xs`} onClick={onBack}>← Blogs</button>
       <div className="flex flex-wrap items-start gap-4 mt-3">
         <div className="flex-1 min-w-64">
-          <p className="text-xs font-semibold text-orange">{STEP_LINE[blog.stage]}</p>
+          <p className="text-xs font-semibold text-orange">{blog.stage === 'topic_approved' && blog.autoDrafts ? 'Step 2 · Content Studio writes the draft' : STEP_LINE[blog.stage]}</p>
           <h1 className="text-2xl font-bold text-navy mt-1">{fields.topic || blog.topic}</h1>
           <p className="text-xs text-muted mt-1.5 flex flex-wrap gap-x-2"><span>Added by {blog.created_by_name}</span>{!disabled && <SaveStatus state={state} onSave={save} />}</p>
         </div>
@@ -49,7 +50,7 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
           </div>
         )}
         {mayDo('start_writing', role, blog.stage) && (
-          <button type="button" className={primaryButton} disabled={busy} onClick={() => click('start_writing')}>Write it myself</button>
+          <button type="button" className={blog.autoDrafts ? secondaryButton : primaryButton} disabled={busy} onClick={() => click('start_writing')}>Write it myself</button>
         )}
       </div>
       <StageBar stage={blog.stage} />
@@ -57,7 +58,13 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
       {state.status === 'conflict' && <ChangedElsewhere message={state.message} onReload={onReload} />}
       {blog.stage === 'rejected' && <p className="mb-5 rounded-xl border border-danger/30 bg-danger-soft px-4 py-3 text-xs text-navy"><strong>Rejected by {blog.updated_by_name}.</strong> {blog.rejection_reason}</p>}
       {blog.stage === 'topic_suggested' && missing.length > 0 && <p className="mb-5 text-xs text-muted">Before you can approve it, add {listOf(missing)}.</p>}
-      {blog.stage === 'topic_approved' && <p className="mb-5 text-xs text-muted">Content Studio can&apos;t write the draft by itself yet. That comes in a later step, so for now a person writes it.</p>}
+      {blog.stage === 'topic_approved' && (
+        <p className="mb-5 text-xs text-muted">
+          {blog.autoDrafts
+            ? <>Content Studio starts on the draft at its next run, {NEXT_RUN}. If you&apos;d rather write this one yourself, click &quot;Write it myself&quot; before that.</>
+            : 'Content Studio doesn\'t write drafts by itself at the moment, so a person writes this one.'}
+        </p>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         <section className={`${card} p-5`}>

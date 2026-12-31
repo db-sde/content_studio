@@ -8,7 +8,9 @@ import { createSaver } from '../src/blogs/saver.js';
 import { brokenBy, lockedPartAt, lockedParts } from '../src/blogs/lockedParts.js';
 import { describeText, keywordUse, timesUsed } from '../src/blogs/blogText.js';
 import { fieldsThatDiffer, partsNotIn, textWithFaq } from '../src/blogs/compareTexts.js';
-import { BOARD_TABS, waitsForUser, withWhom } from '../src/blogs/boardRules.js';
+import { BOARD_TABS, factsLine, waitsForUser, withWhom } from '../src/blogs/boardRules.js';
+import { claimsNow } from '../src/blogs/factCheck.js';
+import { acceptLink, linksNow, showSuggestions, suggestedLinksPlugin, suggestionsIn } from '../src/blogs/suggestedLinks.js';
 import { BLOG_STAGES } from '../src/config/blogs.js';
 
 const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -172,4 +174,104 @@ test('the board: every stage has a tab, and a blog waits for the right person', 
   assert.ok(waitsForUser({ stage: 'topic_suggested', senior_user_id: null }, meera), 'a new topic is for any Senior');
   assert.equal(withWhom({ stage: 'admin_review', senior_user_id: 1, senior_name: 'Ravi' }, ravi), 'Admin');
   assert.equal(withWhom({ stage: 'published' }, admin), '–');
+  const approved = { stage: 'topic_approved', senior_user_id: 1, senior_name: 'Ravi' };
+  assert.equal(withWhom({ ...approved, autoDrafts: true }, admin), 'Content Studio');
+  assert.equal(withWhom({ ...approved, autoDrafts: false }, admin), 'Ravi', 'a person writes it');
+});
+
+test('the board says how a blog\'s fact check went', () => {
+  const blog = { facts_checked: true, facts_to_look_at: 2, text_changed: false };
+  assert.deepEqual(factsLine(blog), { text: '2 facts to look at', look: true });
+  assert.equal(factsLine({ ...blog, facts_to_look_at: 1 }).text, '1 fact to look at');
+  assert.deepEqual(factsLine({ ...blog, facts_to_look_at: 0 }), { text: 'Facts checked', look: false });
+  assert.deepEqual(factsLine({ ...blog, text_changed: true }), { text: 'Changed since the fact check', look: false });
+  assert.equal(factsLine({ ...blog, facts_checked: false, text_changed: true }).text, 'Not run yet');
+});
+
+// ---------------------------------------------------------------- the fact check's claims in the text
+const page = new Schema({
+  nodes: {
+    doc: { content: 'block+' }, paragraph: { group: 'block', content: 'inline*' }, text: { group: 'inline' }, hardBreak: { group: 'inline', inline: true },
+    table: { group: 'block', content: 'tableRow+' }, tableRow: { content: 'tableCell+' }, tableCell: { content: 'paragraph+' }
+  }
+});
+const line = (...parts) => page.node('paragraph', null, parts.map(part => (part === '\n' ? page.node('hardBreak') : page.text(part))));
+const row = (...cells) => page.node('tableRow', null, cells.map(cell => page.node('tableCell', null, [line(cell)])));
+const claim = (text, words, figure, status = 'differs', part = 'body') => ({ part, line: text, words, figure, status });
+const FIELDS = { title: 'What it costs', faq: [{ question: 'How long?', answer: 'It takes 3 years.' }], seo_title: '', meta_description: '', summary: '' };
+// What the claims point at in the text, by their words.
+const shown = (claims, blocks, fields = FIELDS) => {
+  const doc = page.node('doc', null, blocks);
+  return claimsNow(claims, doc, fields).map(c => (c.at ? doc.textBetween(c.at.from, c.at.to, ' ', ' ') : c.part));
+};
+
+test('each claim of the fact check is found where it is in the text', () => {
+  const claims = [
+    claim('It costs INR 500 a month.', 'costs INR 500', 'INR 500'), claim('Amity | INR 2,25,000 | 2 years', 'INR 2,25,000', 'INR 2,25,000', 'matches'),
+    claim('Amity | INR 2,25,000 | 2 years', 'Amity | INR 2,25,000 | 2 years', '2 years'), claim('Fees are paid per semester.', 'paid per semester', 'paid per semester', 'no_source'),
+    claim('It takes 3 years.', 'takes 3 years', '3 years', 'differs', 'faq'), claim('What it costs', 'What it costs', 'What it costs', 'linked', 'title')
+  ];
+  const blocks = [
+    line('It costs INR 5000 at most.'), line('It costs ', 'INR', '\n', '500 a month.'),
+    page.node('table', null, [row('University', 'Fee', 'Duration'), row('Amity', 'INR 2,25,000', '2 years')]), line('Fees are paid  per semester.')
+  ];
+  assert.deepEqual(shown(claims, blocks), ['costs INR 500', '2 years', 'paid  per semester', 'faq', 'INR 2,25,000', 'title'], 'those to look at first');
+});
+
+test('what a person corrected is no claim any more, and what they left is one still', () => {
+  const [first, second] = ['The fee is INR 12,345.', 'So INR 12,345 it is, for 2 years.'];
+  const claims = [claim(first, 'fee is INR 12,345', 'INR 12,345'), claim(second, 'So INR 12,345', 'INR 12,345'), claim(second, 'for 2 years', '2 years')];
+  assert.deepEqual(shown(claims, [line(first), line(second)]), ['fee is INR 12,345', 'So INR 12,345', 'for 2 years']);
+  assert.deepEqual(shown(claims, [line('The full amount: INR 12,345.'), line(second)]), ['INR 12,345', 'So INR 12,345', 'for 2 years'], 'other words, but the same wrong amount');
+  assert.deepEqual(shown(claims, [line('The fee is INR 1,79,000.'), line(second)]), ['So INR 12,345', 'for 2 years'], 'not shown twice at the other place');
+  assert.deepEqual(shown(claims, [line('Nothing.'), line('It takes 12 years.')]), []);
+  const inFaq = [claim('It takes 3 years.', 'takes 3 years', '3 years', 'differs', 'faq')];
+  assert.deepEqual(shown(inFaq, [line('x')], { ...FIELDS, faq: [{ question: 'How long?', answer: 'It takes 2 years.' }] }), []);
+});
+
+// ---------------------------------------------------------------- suggested links in the text
+const withLinks = new Schema({
+  nodes: { doc: { content: 'block+' }, paragraph: { group: 'block', content: 'text*' }, heading: { group: 'block', content: 'text*' }, text: {} },
+  marks: { link: { attrs: { href: {} } }, locked: { attrs: { kind: { default: 'fact' } } } }
+});
+const linkTo = (href) => withLinks.mark('link', { href });
+const block = (type, ...parts) => withLinks.node(type, null, parts.map(part => (typeof part === 'string' ? withLinks.text(part) : part)));
+const docOf = (...blocks) => withLinks.node('doc', null, blocks);
+const suggestion = (words, text, url = 'https://degreebaba.com/nmims/', more = {}) => ({ url, title: 'A page', type: 'course', words, line: text, live: true, dropped: false, ...more });
+const placed = (links, doc) => linksNow(links, doc).map(({ status, at }) => (at ? [status, doc.textBetween(at.from, at.to), doc.resolve(at.from).index(0)] : [status]));
+
+test('a suggested link is shown on its words, in its own line first', () => {
+  const [first, second] = ['The EMBA isn\'t an MBA.', 'An MBA it is, or another MBA.'];
+  const doc = docOf(block('heading', 'MBA'), block('paragraph', first), block('paragraph', second));
+  assert.deepEqual(placed([suggestion('MBA', second)], doc), [['open', 'MBA', 2]]);
+  assert.deepEqual(placed([suggestion('MBA', 'It was changed.')], doc), [['open', 'MBA', 1]], 'never in a heading, or in a longer word');
+  const other = (n) => `https://degreebaba.com/${n}/`;
+  assert.deepEqual(placed([1, 2, 3, 4].map(n => suggestion('MBA', second, other(n))), doc).map(([status, , at]) => [status, at]), [['open', 2], ['open', 2], ['open', 1], ['gone', undefined]], 'two never share a place');
+  assert.deepEqual(placed([suggestion('BBA', second), suggestion('MBA', second, other(1), { dropped: true }), suggestion('MBA', second, other(2), { live: false })], doc), [['gone'], ['dropped'], ['gone']]);
+});
+
+test('whether a link is accepted is read in the text itself', () => {
+  const text = 'See the NMIMS Online MBA page.';
+  const linked = docOf(block('paragraph', 'See the ', withLinks.text('NMIMS ', [linkTo('https://degreebaba.com/nmims')]), withLinks.text('Online MBA', [linkTo('https://degreebaba.com/nmims'), withLinks.mark('locked')]), ' page.'));
+  assert.deepEqual(placed([suggestion('NMIMS Online MBA', text)], linked), [['accepted', 'NMIMS Online MBA', 0]], 'with or without a slash at the end');
+  assert.deepEqual(placed([suggestion('Online MBA', text, 'https://degreebaba.com/other/')], linked), [['gone']], 'the words link somewhere else');
+  const [taken] = linksNow([suggestion('NMIMS Online MBA', text, 'https://degreebaba.com/nmims/', { live: false })], linked);
+  assert.deepEqual([taken.status, taken.live], ['accepted', false], 'a page that\'s gone since is still pointed out');
+});
+
+test('accepting a link changes no protected words, and undoing the change offers it again', () => {
+  const text = 'A degree from a recognized university.';
+  const doc = docOf(block('paragraph', withLinks.text(text, [withLinks.mark('locked')])));
+  let state = EditorState.create({ doc, plugins: [suggestedLinksPlugin()] });
+  assert.deepEqual(suggestionsIn(state), []);
+  state = state.apply(showSuggestions(state.tr, [suggestion('recognized university', text)]));
+  const marked = () => state.plugins[0].props.decorations(state).find().map(d => state.doc.textBetween(d.from, d.to));
+  assert.deepEqual(marked(), ['recognized university']);
+  const tr = acceptLink(state, suggestionsIn(state)[0]);
+  assert.deepEqual(brokenBy(tr), []);
+  const undo = tr.steps[0].invert(tr.docs[0]);
+  state = state.apply(tr);
+  assert.deepEqual([suggestionsIn(state)[0].status, marked()], ['accepted', []]);
+  state = state.apply(state.tr.step(undo));
+  assert.deepEqual([suggestionsIn(state)[0].status, marked()], ['open', ['recognized university']]);
 });

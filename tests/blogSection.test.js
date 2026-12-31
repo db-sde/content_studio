@@ -6,11 +6,12 @@ import assert from 'node:assert/strict';
 import { Schema } from '@tiptap/pm/model';
 import { EditorState } from '@tiptap/pm/state';
 import { startTestApp } from './helpers/testApp.js';
-import { startGemini, embeddingOf } from './helpers/geminiStub.js';
+import { startGemini } from './helpers/geminiStub.js';
+import { addKbPage, nmimsMba } from './helpers/kbPages.js';
 import { config } from '../server/config.js';
 import { __setClientForTests as setAnthropicClient } from '../server/ai/providers/anthropicProvider.js';
 import { __setGeminiRetryDelaysForTests } from '../server/integrations/geminiEmbeddings.js';
-import { factTypesFor, figuresToCheck, sectionHtmlFrom } from '../server/ai/blogSection.js';
+import { factLines, factTypesFor, figuresToCheck, sectionHtmlFrom } from '../server/ai/blogSection.js';
 import { programsEverywhere } from '../server/kb/tagging.js';
 import { listFactsForWriting } from '../server/repositories/kbFactsRepo.js';
 import { lostParts, replaceSection, sectionAt } from '../src/blogs/sections.js';
@@ -80,12 +81,9 @@ before(async () => {
     if (claude.answer instanceof Error) throw claude.answer;
     return { content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: claude.answer.text }], stop_reason: claude.answer.stop || 'end_turn', usage: { input_tokens: 5000, output_tokens: 1000 } };
   } } });
-  [mba] = (await t.query(`
-    SELECT pr.id, pr.university_id, un.short_name FROM programs pr JOIN universities un ON un.id = pr.university_id
-    WHERE 'NMIMS' = ANY(un.aliases) AND pr.program = 'MBA' AND pr.specialization IS NULL ORDER BY pr.mode DESC, pr.id LIMIT 1
-  `)).rows;
-  await addPage('NMIMS Online MBA', 'The fees of the NMIMS Online MBA are paid per semester.', [['fee', 'INR 1,79,000', 'total', '179000'], ['duration', '2 years', '', '24'], ['naac', 'A++', '', 'A++', false]]);
-  await addPage('NMIMS Online MBA Finance', 'NMIMS fees again, on another page.', [['duration', '3 years', '', '36'], ['fee', 'INR 1,79,000', 'total', '179000']]);
+  mba = await nmimsMba(t);
+  await addKbPage(t, mba, { title: 'NMIMS Online MBA', text: 'The fees of the NMIMS Online MBA are paid per semester.', facts: [['fee', 'INR 1,79,000', 'total', '179000'], ['duration', '2 years', '', '24'], ['naac', 'A++', '', 'A++', false]] });
+  await addKbPage(t, mba, { title: 'NMIMS Online MBA Finance', text: 'NMIMS fees again, on another page.', facts: [['duration', '3 years', '', '36'], ['fee', 'INR 1,79,000', 'total', '179000']] });
 });
 after(async () => { setAnthropicClient(null); await gemini.close(); await t.close(); });
 beforeEach(() => {
@@ -94,19 +92,6 @@ beforeEach(() => {
   Object.assign(gemini, { requests: [], failures: [] });
   __setGeminiRetryDelaysForTests([1]);
 });
-
-async function addPage(title, text, facts) {
-  const { rows: [page] } = await t.query(`
-    INSERT INTO kb_pages (source, drive_file_id, page_type, title, university_id, program_id, status) VALUES ('drive', $1, 'course', $1, $2, $3, 'indexed') RETURNING id
-  `, [title, mba.university_id, mba.id]);
-  await t.query('INSERT INTO kb_sections (page_id, position, heading, text, token_count, embedding) VALUES ($1, 0, $2, $3, 10, $4::vector)', [page.id, title, text, `[${embeddingOf(text).join(',')}]`]);
-  for (const [type, value, unit, normalized, found = true] of facts) {
-    await t.query(`
-      INSERT INTO kb_facts (source_page_id, university_id, program_id, fact_type, value, normalized_value, unit_or_period, source_quote, quote_found)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, 'x', $8)
-    `, [page.id, mba.university_id, mba.id, type, value, normalized, unit, found]);
-  }
-}
 
 async function blogInReview() {
   const { body: { blog: { id } } } = await t.api(senior, 'POST', '/api/blogs', { topic: 'What does the NMIMS Online MBA cost?', keyword: 'nmims online mba fees' });
@@ -176,6 +161,16 @@ test('a section about no university in particular gets every university\'s facts
   assert.deepEqual((await facts(['fee'])).map(f => f.value), ['INR 1,79,000']);
   assert.deepEqual((await facts(['duration'])).map(f => f.status), ['conflict', 'conflict']);
   assert.deepEqual(await facts([]), []);
+});
+
+test('several values for the same thing come with the words that tell them apart', () => {
+  const fee = (value, quote, unit = 'total') => ({ university: 'NMIMS', mode: 'online', program: 'MBA', specialization: null, type: 'fee', value, unit, year: null, status: 'matches', quote });
+  const line = (value, per = 'total') => ({ about: 'NMIMS online MBA', type: 'fee', value, per });
+  assert.deepEqual(factLines([
+    fee('INR 1,96,000', 'One-time plan: INR 1,96,000'), fee('INR 2,20,000', 'Semester plan: INR 2,20,000'), fee('INR 2,20,000', 'Another page'), fee('INR 55,000', 'Each semester', 'per semester')
+  ]), [
+    { ...line('INR 1,96,000'), page_says: 'One-time plan: INR 1,96,000' }, { ...line('INR 2,20,000'), page_says: 'Semester plan: INR 2,20,000' }, line('INR 55,000', 'per semester')
+  ]);
 });
 
 test('a figure that Claude didn\'t get from the facts is pointed out', async () => {

@@ -1,0 +1,84 @@
+// What Google shows for a blog's keywords, before Claude makes the outline: which pages are at the top, what they cover,
+// how long they are, and what else people ask. It says what readers look for. Never where a figure comes from: these are
+// other websites.
+import { insertGenerationLog } from '../repositories/generationLogsRepo.js';
+import { blogLogId } from '../repositories/blogsRepo.js';
+import { DATAFORSEO } from '../ai/pricing.js';
+import { readPage, searchGoogle } from '../integrations/dataForSeo.js';
+import { KEYWORD_ROLES, isOwnPage } from '../../src/config/blogs.js';
+import { runWithConcurrencyLimit } from '../utils/concurrency.js';
+
+const SEARCHES = 3; // the primary keyword and 2 others
+const MAX_HEADINGS = 40; // of each page
+const MAX_QUESTIONS = 15;
+const PAGES_AT_ONCE = 5;
+// A page with fewer words is a menu or a notice, not its text. And one or two pages say nothing about most.
+const LEAST_WORDS = 200;
+const LEAST_PAGES = 3;
+
+// Each text once, however it's written: "Is it worth it?" is "is it worth it".
+function once(texts) {
+  const keys = texts.map(text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+  return texts.filter((text, i) => keys[i] && keys.indexOf(keys[i]) === i);
+}
+
+export const keywordsToSearch = ({ keywords }) =>
+  once(KEYWORD_ROLES.flatMap(role => keywords.filter(k => k.role === role)).map(k => k.keyword.trim())).slice(0, SEARCHES);
+
+// Returns { lookedAt, searches: [{ keyword, results: [{ position, title, url, site }] }], questions, pages: [{ title, site,
+// description, headings, words }] }, as plain data: it's stored with the draft. `pages`: the primary keyword's top 10 without
+// our own, and what's on them. Of a page that can't be read, `description` still says what Google shows of it.
+export async function lookAtGoogle(blog) {
+  const keywords = keywordsToSearch(blog);
+  let spentUsd = 0;
+  // Asks for several things at once. When one fails, the rest is waited for: that's paid for, too.
+  const askFor = async (items, ask, atOnce) => {
+    let problem = null;
+    const answers = await runWithConcurrencyLimit(items, item => ask(item).then(
+      ({ costUsd, ...answer }) => { spentUsd += costUsd; return answer; }, (e) => { problem ??= e; }
+    ), atOnce);
+    if (problem) throw problem;
+    return answers;
+  };
+  try {
+    const found = await askFor(keywords, searchGoogle, SEARCHES);
+    const others = (found[0]?.results || []).filter(({ url, site }) => !isOwnPage(url) && !isOwnPage(`https://${site}`));
+    const read = await askFor(others.map(result => result.url), readPage, PAGES_AT_ONCE);
+    return {
+      lookedAt: new Date().toISOString(),
+      searches: found.map(({ results }, i) => ({ keyword: keywords[i], results: results.map(({ position, title, url, site }) => ({ position, title, url, site })) })),
+      questions: once(found.flatMap(f => f.questions)).slice(0, MAX_QUESTIONS),
+      pages: others.map(({ title, site, description }, i) => ({
+        title, site, description, headings: read[i].headings.slice(0, MAX_HEADINGS), words: read[i].words >= LEAST_WORDS ? read[i].words : null
+      }))
+    };
+  } finally {
+    if (spentUsd > 0) {
+      await insertGenerationLog({
+        draftId: blogLogId(blog.id), pageType: 'automated_blog', fieldKey: 'google_results', attemptNumber: 1, model: DATAFORSEO,
+        prompt: keywords.join('\n'), factsJson: '[]', styleVersion: '', output: '', outputTokens: Math.round(spentUsd * 1_000_000)
+      });
+    }
+  }
+}
+
+// How long most of these pages are: { from, to }, the middle half of them, or null when too few could be read.
+export function typicalLength(pages) {
+  const lengths = pages.map(page => page.words).filter(Boolean).sort((a, b) => a - b);
+  if (lengths.length < LEAST_PAGES) return null;
+  const at = (share) => Math.round(lengths[Math.round((lengths.length - 1) * share)] / 100) * 100;
+  return { from: at(0.25), to: at(0.75) };
+}
+
+// A blog's brief, for the person who reads its draft: what's at the top of Google, what Claude made of it, and the plan of
+// the blog. `done`: what the steps of its draft gave. `google` is null when Google wasn't looked at. Null before there's
+// anything to show.
+export function briefOf({ google, outline }) {
+  if (!google && !outline) return null;
+  return {
+    google: google ? { lookedAt: google.lookedAt, searches: google.searches, questions: google.questions, length: typicalLength(google.pages) } : null,
+    mostCover: outline?.google?.most_cover || [],
+    gap: outline?.google?.gap || '',
+    sections: (outline?.sections || []).map(({ heading, points }) => ({ heading, points }))
+  };
+}

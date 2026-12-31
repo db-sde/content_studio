@@ -3,6 +3,8 @@
 import './helpers/env.js';
 process.env.API_REQUESTS_PER_5_MIN = 'not-a-number';
 process.env.AI_DAILY_BUDGET_USD = '';
+delete process.env.BLOG_DRAFTING;
+process.env.BLOG_SHEET_ROWS = 'yes';
 const { test } = await import('node:test');
 const assert = (await import('node:assert/strict')).default;
 const { config } = await import('../server/config.js');
@@ -17,6 +19,10 @@ test('every limit is a positive finite number by default', () => {
   for (const [key, value] of Object.entries(config.limits)) {
     assert.ok(Number.isFinite(value) && value > 0, `${key} = ${value}`);
   }
+});
+
+test('what costs money or writes to the team\'s sheet is off unless its setting is exactly "true"', () => {
+  assert.deepEqual([config.blogs.drafting, config.blogs.sheetRows], [false, false]);
 });
 
 test('the real database pool is created with the statement and connect timeouts', () => {

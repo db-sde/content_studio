@@ -1,5 +1,9 @@
 import { config } from '../config.js';
 
+// Not a model: DataForSEO, which says itself what each request cost. That's logged in millionths of a dollar, as if they
+// were tokens (blogDrafting/google.js), so that it's in every total.
+export const DATAFORSEO = 'dataforseo';
+
 // Reference USD rates, $ per 1M tokens — update alongside config.usdToInrRate when providers change
 // prices. Claude rates checked against platform.claude.com/docs/en/about-claude/pricing on
 // 2026-10-17: Sonnet 5's $2/$10 launch price became its standard price (the planned rise to $3/$15
@@ -21,6 +25,7 @@ const RATES = {
   'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.60, cacheWritePerMillion: 0.15, cacheReadPerMillion: 0.075 },
   // The knowledge base's search (server/kb/): only what goes in is charged. Price checked 2026-12-28.
   'gemini-embedding-001': { inputPerMillion: 0.15, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
+  [DATAFORSEO]: { inputPerMillion: 0, outputPerMillion: 1.00, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   // Not a model: the free deterministic checks in ai/seoChecks.js (SEO title/meta rules, empty
   // output), logged alongside real evaluations so every generation still has one.
   'rules': { inputPerMillion: 0, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 }

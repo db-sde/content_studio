@@ -91,7 +91,7 @@ beforeEach(async () => {
   await t.query('DELETE FROM kb_pages');
   await t.query('DELETE FROM drafts');
   await t.query(`
-    UPDATE kb_state SET drive_page_token = NULL, last_synced_at = NULL, last_full_check_at = NULL, last_error = NULL, list_problems = NULL,
+    UPDATE kb_state SET drive_page_token = NULL, last_synced_at = NULL, last_full_check_at = NULL, last_error = NULL, list_problems = NULL, map_hash = NULL,
       locked_by = NULL, locked_until = NULL, facts_batch_id = NULL, full_sync_asked_at = NULL, published_draft_ids = '{}', facts_one_page_first = false
   `);
   google.reset();
@@ -153,6 +153,24 @@ test('when nothing changed, Drive is asked one question', async () => {
   google.calls = [];
   assert.deepEqual(await syncKnowledgeBase(), OK);
   assert.deepEqual(google.calls, ['/drive/changes']);
+});
+
+test('a change to the content sheet matters only when its list of documents changed', async () => {
+  await syncKnowledgeBase();
+  google.calls = [];
+  google.changes.push('sheet-1'); // a blog's row, in another tab
+  assert.deepEqual(await syncKnowledgeBase(), OK);
+  assert.deepEqual(google.calls, ['/drive/changes', "/sheets/spreadsheets/sheet-1/values/'University%20Course%20Map'!A%3AZ"]);
+  assert.equal((await state()).drive_page_token, '1');
+
+  addCourse('nmims-bcom', 'Online B.Com', 'NMIMS Online B.Com program', '# NMIMS Online B.Com\n\nFor Class 12 students.');
+  google.changes.push('sheet-1');
+  assert.deepEqual(await syncKnowledgeBase(), OK);
+  assert.equal((await pageCalled('NMIMS Online B.Com program')).status, 'indexed');
+  google.calls = [];
+  google.changes.push('sheet-1');
+  await syncKnowledgeBase();
+  assert.equal(google.calls.length, 2, 'the new list is the one to compare with');
 });
 
 test('a long list of changes is read to its end', async () => {

@@ -9,6 +9,9 @@ function numberFromEnv(name, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
+// A switch: on only when it's set to true.
+const isOn = (name) => (process.env[name] || '').trim().toLowerCase() === 'true';
+
 // "course:<folder id>,blog:<folder id>" -> [{ pageType, id }]
 const foldersFromEnv = (name) => (process.env[name] || '').split(',').map(part => part.trim()).filter(Boolean)
   .map(part => {
@@ -73,11 +76,18 @@ export const config = {
     // The Claude model that lists each page's facts. Changing it means every page is read again.
     model: process.env.KB_MODEL || 'claude-haiku-5-5',
     // The sync runs as a job at Google (cloud/kb-sync/), so this server leaves it alone and never signs in to Google.
-    syncedByJob: (process.env.KB_SYNC_JOB || '').trim().toLowerCase() === 'true'
+    syncedByJob: isOn('KB_SYNC_JOB')
   },
-  // The automated blogs' Google Docs (server/blogDocs/), written by the same job. Off unless this is set: the id of
-  // the shared drive (or a folder in one) they go in. Only a shared drive works: a login for programs can't own files.
-  blogs: { folderId: (process.env.BLOGS_FOLDER_ID || '').trim() },
+  blogs: {
+    // Whether Content Studio writes the drafts of approved topics, checks their facts and suggests links, which costs AI
+    // money. While it's off, a person writes them. The server and the job each have this setting (cloud/kb-sync/README.md).
+    drafting: isOn('BLOG_DRAFTING'),
+    // The blogs' Google Docs (server/blogDocs/), written by the same job. Off unless this is set: the id of the shared
+    // drive (or a folder in one) they go in. Only a shared drive works: a login for programs can't own files.
+    folderId: (process.env.BLOGS_FOLDER_ID || '').trim(),
+    // Whether each blog gets a row in the content sheet, too. The job's login has to be an Editor of the sheet for that.
+    sheetRows: isOn('BLOG_SHEET_ROWS')
+  },
   google: {
     driveUrl: 'https://www.googleapis.com/drive/v3',
     uploadUrl: 'https://www.googleapis.com/upload/drive/v3',
@@ -88,6 +98,13 @@ export const config = {
   gemini: {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta'
+  },
+  // What Google shows for a blog's keywords (server/integrations/dataForSeo.js). Without both, the drafts are written
+  // without looking at Google. The password is the one for programs, not the account's own.
+  dataForSeo: {
+    login: (process.env.DATAFORSEO_LOGIN || '').trim(),
+    password: (process.env.DATAFORSEO_PASSWORD || '').trim(),
+    baseUrl: 'https://api.dataforseo.com/v3'
   },
 
   wordpress: {
@@ -141,6 +158,8 @@ export const config = {
     // Google Drive and Sheets: turning a long document into text takes Google a while.
     googleTimeoutMs: numberFromEnv('GOOGLE_TIMEOUT_MS', 60000),
     geminiTimeoutMs: numberFromEnv('GEMINI_TIMEOUT_MS', 60000),
+    // DataForSEO itself gives up after 260 seconds, when it also looks up where Google's links lead.
+    dataForSeoTimeoutMs: numberFromEnv('DATAFORSEO_TIMEOUT_MS', 270000),
     // Hero / Certificate images: the largest file a writer may upload (and the largest one publishing
     // will fetch back from Cloudinary), and how long a Cloudinary upload or download may take.
     imageUploadMaxBytes: numberFromEnv('IMAGE_UPLOAD_MAX_BYTES', 10 * 1024 * 1024),

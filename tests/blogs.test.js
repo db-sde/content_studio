@@ -86,7 +86,7 @@ test('only the right person can move a blog, and only from the right stage', asy
         assert.equal(r.status, 403, `${role} ${action} at ${stage}`);
         assert.equal((await read(id)).stage, stage);
       }
-      assert.ok(BLOG_STAGES[spec.from] && BLOG_STAGES[spec.to], action);
+      assert.ok([spec.from, spec.to].flat().every(s => BLOG_STAGES[s]), action);
     }
   }
   assert.equal((await act(await blogAt('topic_suggested'), 'publish', admin)).status, 400);

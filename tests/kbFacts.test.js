@@ -10,7 +10,7 @@ import { listUniversities, listAllPrograms } from '../server/repositories/univer
 import { savePageSections } from '../server/repositories/kbRepo.js';
 import { countFacts, listFacts, setFactChecked } from '../server/repositories/kbFactsRepo.js';
 import { cutIntoSections } from '../server/kb/sections.js';
-import { normalizeValue, namesSubject, isStated } from '../server/kb/factValues.js';
+import { figuresWithUnits, haveFigures, normalizeValue, namesSubject, isStated } from '../server/kb/factValues.js';
 import { updateFacts, recheckSources } from '../server/kb/facts.js';
 import { kbBudgetStatus } from '../server/kb/budget.js';
 
@@ -105,6 +105,17 @@ test('the same value written another way comes to the same thing', () => {
   for (const [type, groups] of Object.entries(same)) {
     for (const [expected, ...values] of groups) for (const value of values) assert.equal(normalizeValue(type, value), expected, `${type}: ${value}`);
   }
+});
+
+test('the figures of a text, and what they come to with their unit', () => {
+  const means = (text) => figuresWithUnits(text).map(f => f.means);
+  assert.deepEqual(figuresWithUnits('1.96 lakh for two years, NAAC A++'), [{ number: '1.96', means: '196000' }, { number: '2', means: '24 months' }, { number: 'A++', means: 'A++' }]);
+  assert.deepEqual(means('Rs.1,96,000 or INR1,79,000, ₹55K a semester'), ['196000', '179000', '55000']);
+  assert.deepEqual(means('4 semesters, 18% GST, one of three plans'), ['24 months', '18'], 'in words only with a unit');
+
+  const facts = [{ value: 'INR 1,96,000', year: '2026' }, { value: '24 months', year: null }];
+  for (const text of ['Rs 1.96 lakh', '2 years', 'two years', 'INR 1,96,000 in 2026', 'no figure']) assert.ok(haveFigures(facts, text), text);
+  for (const text of ['INR 1,69,000', '2 lakh', '3 years', 'INR 1,96,000 or 45% less', '1.9 lakh', 'A+']) assert.ok(!haveFigures(facts, text), text);
 });
 
 test('a fact has a source only if its sentence is in the page, with its figures', () => {
