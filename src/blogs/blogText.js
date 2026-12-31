@@ -41,3 +41,6 @@ export function keywordUse({ keyword, role }, blog, { headings, text }) {
   }
   return { times: inText + timesUsed(keyword, faq), places, advice };
 }
+
+// The keywords that are nowhere in the text or the FAQ.
+export const missingKeywords = (blog, described) => blog.keywords.filter(k => k.keyword.trim() && !keywordUse(k, blog, described).times);

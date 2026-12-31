@@ -106,6 +106,12 @@ export const config = {
     password: (process.env.DATAFORSEO_PASSWORD || '').trim(),
     baseUrl: 'https://api.dataforseo.com/v3'
   },
+  // Which other websites have a blog's text (server/integrations/copyscape.js). Without both, nobody looks for that.
+  copyscape: {
+    username: (process.env.COPYSCAPE_USERNAME || '').trim(),
+    apiKey: (process.env.COPYSCAPE_API_KEY || '').trim(),
+    baseUrl: 'https://www.copyscape.com/api/'
+  },
 
   wordpress: {
     siteUrl: (process.env.WORDPRESS_SITE_URL || '').replace(/\/+$/, ''),
@@ -160,6 +166,8 @@ export const config = {
     geminiTimeoutMs: numberFromEnv('GEMINI_TIMEOUT_MS', 60000),
     // DataForSEO itself gives up after 260 seconds, when it also looks up where Google's links lead.
     dataForSeoTimeoutMs: numberFromEnv('DATAFORSEO_TIMEOUT_MS', 270000),
+    // Copyscape searches the internet and then reads up to 10 pages in full.
+    copyscapeTimeoutMs: numberFromEnv('COPYSCAPE_TIMEOUT_MS', 180000),
     // Hero / Certificate images: the largest file a writer may upload (and the largest one publishing
     // will fetch back from Cloudinary), and how long a Cloudinary upload or download may take.
     imageUploadMaxBytes: numberFromEnv('IMAGE_UPLOAD_MAX_BYTES', 10 * 1024 * 1024),

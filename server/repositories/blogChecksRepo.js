@@ -1,18 +1,21 @@
 import { getDb } from '../db/index.js';
-import { textKey } from './blogsRepo.js';
-import { needsLook } from '../../src/config/blogs.js';
+import { bodyKey, textKey, wordingKey } from './blogsRepo.js';
+import { needsLook, repeatOf } from '../../src/config/blogs.js';
 
-// What the checks of a blog found (migration 029), the newest one of each kind: 'facts' (server/ai/blogFactCheck.js) and
-// 'links' (server/ai/blogLinks.js).
+// What the checks of a blog found (migration 029), the newest one of each kind: 'facts' (server/ai/blogFactCheck.js),
+// 'links' (server/ai/blogLinks.js), 'overlap' (server/ai/blogOverlap.js) and 'copies' (server/ai/blogCopies.js).
 
 const STOPPED = 'The last check was stopped halfway.';
-const countToLookAt = (result) => (result.claims || []).filter(needsLook).length;
+const countToLookAt = ({ claims = [], parts = [] }) => claims.filter(needsLook).length + parts.filter(part => repeatOf(part).look).length;
+
+// Which of a blog's keys says that its text is still the one that was checked: its name in the blog, and in SQL.
+const KEYS = { facts: ['text_key', textKey], links: ['text_key', textKey], overlap: ['wording_key', wordingKey], copies: ['body_key', bodyKey] };
 
 // Stores what a check of the blog as it is now found. `client`: the transaction it's part of.
 export async function saveCheck(id, kind, result, client) {
   await client.query(`
     INSERT INTO blog_checks (blog_id, kind, result, to_look_at, text_key, checked_at)
-    SELECT b.id, $2, $3::jsonb, $4, ${textKey('b')}, iso_now() FROM blogs b WHERE b.id = $1
+    SELECT b.id, $2, $3::jsonb, $4, ${KEYS[kind][1]('b')}, iso_now() FROM blogs b WHERE b.id = $1
     ON CONFLICT (blog_id, kind) DO UPDATE SET result = EXCLUDED.result, to_look_at = EXCLUDED.to_look_at, text_key = EXCLUDED.text_key,
       checked_at = EXCLUDED.checked_at, busy_until = NULL, problem = NULL
   `, [id, kind, JSON.stringify(result), countToLookAt(result)]);
@@ -29,15 +32,15 @@ export async function startCheck(id, kind, until) {
   return rows.length > 0;
 }
 
-// Stores how the check that was started with the same `until` ended: its `result`, for the text with the key `textKey`, or
-// the `problem`. What an earlier check found stays when this one didn't work.
-export async function finishCheck(id, kind, { until, textKey: key, result = null, problem = null }) {
+// Stores how the check that was started with the same `until` ended: its `result`, for the `blog` as it was
+// then, or the `problem`. What an earlier check found stays when this one didn't work.
+export async function finishCheck(blog, kind, { until, result = null, problem = null }) {
   const db = await getDb();
   await db.query(`
     UPDATE blog_checks SET busy_until = NULL, problem = $4, result = COALESCE($5::jsonb, result), to_look_at = COALESCE($6::int, to_look_at),
       text_key = CASE WHEN $5::jsonb IS NULL THEN text_key ELSE $7 END, checked_at = CASE WHEN $5::jsonb IS NULL THEN checked_at ELSE iso_now() END
     WHERE blog_id = $1 AND kind = $2 AND busy_until = $3
-  `, [id, kind, until, problem, result && JSON.stringify(result), result && countToLookAt(result), key]);
+  `, [blog.id, kind, until, problem, result && JSON.stringify(result), result && countToLookAt(result), blog[KEYS[kind][0]]]);
 }
 
 // { running, problem, checkedAt, textKey, result }: `result` is null until a check worked, `textKey` says for which text it

@@ -1,4 +1,5 @@
-// Runs a check of an automated blog that a person asked for: the fact check, or the search for links.
+// Runs a check of an automated blog that a person asked for: the fact check, the search for links, the comparison with
+// our own pages, or the one with other websites.
 import { explainError } from '../kb/errors.js';
 import { finishCheck, startCheck } from '../repositories/blogChecksRepo.js';
 import { isoAfter } from '../utils/time.js';
@@ -13,6 +14,6 @@ export async function checkInBackground(blog, kind, check) {
   if (!await startCheck(blog.id, kind, until)) return;
   check({ blog })
     .then(result => ({ result }), e => ({ problem: explainError(e, `check '${kind}' of blog ${blog.id}`) }))
-    .then(outcome => finishCheck(blog.id, kind, { until, textKey: blog.text_key, ...outcome }))
+    .then(outcome => finishCheck(blog, kind, { until, ...outcome }))
     .catch(e => console.error(`[blogs] the check '${kind}' of blog ${blog.id} couldn't be stored:`, e));
 }

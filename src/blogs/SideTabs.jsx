@@ -3,6 +3,7 @@ import { Plus, X } from 'lucide-react';
 import { slugOf } from '../config/blogs';
 import { SEO_TARGETS, lengthTone } from '../config/summaryPages';
 import { keywordUse } from './blogText';
+import { ChecksTab } from './ChecksTab';
 import { FactsTab } from './FactsTab';
 import { LinksTab } from './LinksTab';
 import { KeywordList } from './parts';
@@ -90,21 +91,16 @@ function SeoTab({ fields, disabled, set }) {
   );
 }
 
-const NotRun = ({ children }) => (
-  <div className="text-xs text-muted">
-    <p className="font-semibold text-navy mb-1">Not run yet</p>
-    <p>{children}</p>
-  </div>
-);
-
 const TABS = [['facts', 'Fact check'], ['links', 'Internal links'], ['checks', 'Checks'], ['keywords', 'Keywords'], ['seo', 'SEO']];
 
 // `described`: what blogText.js says about the text as it is now. `claims`: what factCheck.js says about it, of which
 // `toLookAt` need a person. `factCheck`: the check itself (useCheck.js). `links` and `linkSearch`: the same for the
-// suggested links (suggestedLinks.js), of which `toDecide` are open. `onShow`: shows a place in the text.
-export function SideTabs({ fields, described, disabled, set, claims, toLookAt, factCheck, links, toDecide, linkSearch, onShow, onAcceptLink, onDropLink }) {
+// suggested links (suggestedLinks.js), of which `toDecide` are open. `overlap` and `repeats`: the same for the comparison
+// with our own pages (repeats.js). `copying`: the same for other websites (CopiesSection.jsx). `missing`: the keywords that aren't in the text. `onShow`: shows a place in the text.
+export function SideTabs({ fields, described, disabled, set, claims, toLookAt, factCheck, links, toDecide, linkSearch, overlap, repeats, copying, missing, onShow, onAcceptLink, onDropLink }) {
   const [tab, setTab] = useState('facts');
-  const waiting = { facts: [toLookAt, 'to look at'], links: [toDecide, 'to decide'] };
+  const waiting = { facts: [toLookAt, 'to look at'], links: [toDecide, 'to decide'], checks: [repeats.parts.filter(p => p.look).length + (copying.copied?.look ? 1 : 0) + (described.text.trim() ? missing.length : 0), 'to look at'] };
+  const showOr = (item) => (item.at ? onShow(item.at) : setTab('seo'));
   return (
     <section className={`${card} p-4`} aria-label="About this blog">
       <div className="flex flex-wrap gap-x-3 border-b border-border mb-4">
@@ -117,9 +113,9 @@ export function SideTabs({ fields, described, disabled, set, claims, toLookAt, f
           </button>
         ))}
       </div>
-      {tab === 'facts' && <FactsTab factCheck={factCheck} claims={claims} disabled={disabled} onShow={claim => (claim.at ? onShow(claim.at) : setTab('seo'))} />}
+      {tab === 'facts' && <FactsTab factCheck={factCheck} claims={claims} disabled={disabled} onShow={showOr} />}
       {tab === 'links' && <LinksTab search={linkSearch} links={links} disabled={disabled} onShow={onShow} onAccept={onAcceptLink} onDrop={onDropLink} />}
-      {tab === 'checks' && <NotRun>Copyscape, humanizing and the overlap check come in a later step.</NotRun>}
+      {tab === 'checks' && <ChecksTab overlap={overlap} repeats={repeats} copying={copying} keywords={fields.keywords.filter(k => k.keyword.trim())} missing={missing} disabled={disabled} onShow={showOr} />}
       {tab === 'keywords' && <KeywordsTab fields={fields} described={described} disabled={disabled} set={set} />}
       {tab === 'seo' && <SeoTab fields={fields} disabled={disabled} set={set} />}
     </section>

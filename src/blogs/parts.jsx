@@ -84,6 +84,9 @@ export function ChangedElsewhere({ message, onReload, children }) {
   );
 }
 
+// A line in a <dl>: what it is, and how it stands.
+export const Row = ({ name, children }) => <div className="flex justify-between gap-3"><dt className="shrink-0">{name}</dt><dd className="min-w-0 text-right font-semibold text-navy wrap-break-word">{children}</dd></div>;
+
 // What people wrote when they handed the blog on, the newest in full.
 export function Notes({ notes }) {
   const [all, setAll] = useState(false);
@@ -102,7 +105,8 @@ export function Notes({ notes }) {
   );
 }
 
-// Asks for a note, then does it. `onConfirm(note)` may fail: the reason is shown and the note is kept.
+// Asks for a note, or without a `noteLabel` only whether to go on, then does it. `onConfirm(note)` may fail: the reason is
+// shown and the note is kept.
 export function NoteDialog({ title, hint, noteLabel, required, confirmLabel, danger, onConfirm, onClose }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -127,8 +131,12 @@ export function NoteDialog({ title, hint, noteLabel, required, confirmLabel, dan
       <form onSubmit={confirm}>
         <h2 id={`${id}-title`} className="text-lg font-bold text-navy">{title}</h2>
         {hint && <p className="text-xs text-muted mt-1">{hint}</p>}
-        <label className={`${label} mt-4`} htmlFor={id}>{noteLabel}{!required && <span className="font-normal text-muted"> (optional)</span>}</label>
-        <textarea id={id} autoFocus rows={4} maxLength={2000} required={required} value={note} onChange={e => setNote(e.target.value)} className={input} />
+        {noteLabel && (
+          <>
+            <label className={`${label} mt-4`} htmlFor={id}>{noteLabel}{!required && <span className="font-normal text-muted"> (optional)</span>}</label>
+            <textarea id={id} autoFocus rows={4} maxLength={2000} required={required} value={note} onChange={e => setNote(e.target.value)} className={input} />
+          </>
+        )}
         {error && <p className="mt-2 text-xs text-danger" role="alert">{error}</p>}
         <div className="flex justify-end gap-2 mt-4">
           <button type="button" className={secondaryButton} onClick={() => dialog.current.close()}>Cancel</button>

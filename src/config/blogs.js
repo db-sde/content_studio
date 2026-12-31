@@ -59,6 +59,33 @@ export function waitsFor(stage, autoDrafts) {
 // Whether a person should look at a claim that the fact check found (its statuses: server/ai/blogFactCheck.js).
 export const needsLook = (claim) => !['matches', 'linked'].includes(claim.status);
 
+// How much of a blog's part repeats another text of ours, word for word (server/ai/blogOverlap.js): { percent, look }, `look`
+// when a person should look at it. `words`: how many the part has. `passages`: the repeated ones, with their own `words`.
+// A few words in a row are the same by chance, or because there's no other way to say it, so a little is normal.
+const REPEAT_PERCENT = 15;
+const REPEAT_LEAST_WORDS = 20; // or a short part would be over the limit with one phrase
+const REPEAT_LONG = 40; // in one go: a whole paragraph, however long the part is
+export function repeatOf({ words, passages }) {
+  const repeated = passages.reduce((sum, p) => sum + p.words, 0);
+  const percent = Math.round((repeated / words) * 100);
+  return { percent, look: (percent >= REPEAT_PERCENT && repeated >= REPEAT_LEAST_WORDS) || passages.some(p => p.words >= REPEAT_LONG) };
+}
+
+// How often Content Studio has Copyscape look for a draft's text on other websites (server/ai/blogCopies.js).
+export const COPYSCAPE_RULES = ['first_month', 'every', 'one_in_five'];
+export const ONE_IN = 5;
+const FIRST_DAYS = 30;
+// When the first 30 days end that every draft is checked in. Null before the first one was.
+export const firstMonthEnds = (firstAt) => (firstAt ? new Date(new Date(firstAt).getTime() + FIRST_DAYS * 24 * 60 * 60 * 1000) : null);
+// What a rule comes down to now: 'every' or 'one_in_five'. `firstAt`: when the first draft was checked. `over`: how many had
+// too much copied text. After the first 30 days, one is enough to go on with every draft.
+export function copyscapeNow({ rule, firstAt, over }, now = new Date()) {
+  if (rule !== 'first_month') return rule;
+  return firstAt && now >= firstMonthEnds(firstAt) && !over ? 'one_in_five' : 'every';
+}
+// What a search costs, in dollars: 3 cents for the first 200 words and 1 for each further 100, or a part of them.
+export const copyscapePrice = (words) => (3 + Math.max(0, Math.ceil((words - 200) / 100))) / 100;
+
 // The website's own pages. A link to one is no source for a fact, and putting it in changes nothing that the fact check
 // looked at (textKey in server/repositories/blogsRepo.js has the same rule).
 export const isOwnPage = (href) => /^https?:\/\/(?:[a-z0-9-]+\.)*degreebaba\.com(?:[/?#]|$)/i.test(href);

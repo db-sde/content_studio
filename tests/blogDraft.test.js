@@ -92,6 +92,7 @@ test('an approved topic becomes a whole draft', async () => {
   assert.deepEqual(blog.factCheck.result.claims.map(c => [c.figure, c.status]), [['1,79,000', 'skipped'], ['1,79,000', 'skipped']], 'and its facts are checked');
   assert.equal(blog.factCheck.textKey, blog.text_key);
   assert.deepEqual(blog.links.result, { links: [], live: 0 }, 'none of our pages is live, so none is suggested');
+  assert.deepEqual([blog.overlap.result.parts, blog.overlap.textKey], [[], blog.wording_key], 'and it\'s compared with our pages');
   assert.equal((await act(id, 'send_to_admin')).status, 200, 'nothing is missing');
 });
 

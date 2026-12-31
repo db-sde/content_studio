@@ -3,19 +3,21 @@ import { moveBlog, pullDriveVersion, saveBlog } from '../services/blogsClient';
 import { useToast } from '../context/ToastContext';
 import { createSaver } from './saver';
 
-// An open blog's saver (saver.js), how saving is going, when it was last saved here, the key of the text as it's stored,
+const keysOf = ({ text_key, wording_key, body_key }) => ({ text: text_key, wording: wording_key, body: body_key });
+
+// An open blog's saver (saver.js), how saving is going, when it was last saved here, the keys of the text as it's stored,
 // `move` to hand the blog on, `pull` to put the Google Doc's version in its place and `check` to start a check of it.
 // Leaving the page saves what's left; closing the tab before that makes the browser ask first.
 export function useBlogSaver(blog, fields) {
   const [state, setState] = useState({ status: 'saved' });
   const [savedAt, setSavedAt] = useState(null);
-  const [textKey, setTextKey] = useState(blog.text_key);
+  const [keys, setKeys] = useState(() => keysOf(blog));
   const [saver] = useState(() => createSaver({
     version: blog.version, fields, onState: setState,
     send: async (version, changes) => {
       const saved = await saveBlog(blog.id, { version, changes });
       setSavedAt(saved.updated_at);
-      setTextKey(saved.text_key);
+      setKeys(keysOf(saved));
       return saved;
     }
   }));
@@ -46,5 +48,5 @@ export function useBlogSaver(blog, fields) {
   const move = (action, message) => afterSaving(version => moveBlog(blog.id, { action, version, message }));
   const pull = (key) => afterSaving(version => pullDriveVersion(blog.id, { version, key }));
   const check = (start) => afterSaving(version => start(blog.id, { version }));
-  return { saver, state, savedAt, textKey, move, pull, check };
+  return { saver, state, savedAt, keys, move, pull, check };
 }

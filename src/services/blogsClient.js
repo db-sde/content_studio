@@ -16,6 +16,15 @@ export const getFactCheck = (id) => getJSON(`/api/blogs/${id}/fact-check`);
 // The same for the search for links to our own pages (server/ai/blogLinks.js).
 export const startLinkSearch = (id, { version }) => postJSON(`/api/blogs/${id}/links`, { version }).then(r => r.check);
 export const getLinkSearch = (id) => getJSON(`/api/blogs/${id}/links`);
+// The same for the comparison with our own pages (server/ai/blogOverlap.js).
+export const startOverlapCheck = (id, { version }) => postJSON(`/api/blogs/${id}/overlap`, { version }).then(r => r.check);
+export const getOverlapCheck = (id) => getJSON(`/api/blogs/${id}/overlap`);
+// The same for the search on other websites, which is paid for (server/ai/blogCopies.js).
+export const startCopyCheck = (id, { version }) => postJSON(`/api/blogs/${id}/copies`, { version }).then(r => r.check);
+export const getCopyCheck = (id) => getJSON(`/api/blogs/${id}/copies`);
+// What the Admin set for the blogs: { copyscape, updatedAt, updatedBy } (copyscapeStatus in server/ai/blogCopies.js).
+export const getBlogSettings = () => getJSON('/api/blogs/settings').then(r => r.settings);
+export const saveBlogSettings = ({ copyscape }) => putJSON('/api/blogs/settings', { copyscape }).then(r => r.settings);
 // Drops a suggested link, or takes that back.
 export const setLinkDropped = (id, { url, dropped }) => putJSON(`/api/blogs/${id}/links/dropped`, { url, dropped }).then(r => r.check);
 // How the blog's Google Doc stands, or null.

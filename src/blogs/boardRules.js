@@ -33,10 +33,19 @@ export function withWhom(blog, user) {
 
 // What the board says about a blog's fact check: { text, look }. `look`: a person should.
 export function factsLine(blog) {
-  if (!blog.facts_checked) return { text: 'Not run yet', look: false };
+  if (!blog.facts_checked) return { text: 'Facts not checked yet', look: false };
   if (blog.text_changed) return { text: 'Changed since the fact check', look: false };
   const n = blog.facts_to_look_at;
   return n ? { text: `${n} ${n === 1 ? 'fact' : 'facts'} to look at`, look: true } : { text: 'Facts checked', look: false };
+}
+
+// How many of its parts repeat text we already have, or ''.
+export const repeatsLine = ({ parts_repeated: n }) => (n ? `${n} ${n === 1 ? 'part repeats' : 'parts repeat'} our own text` : '');
+
+// What it says about the text on other websites: { text, look }, or null when nobody looked for that.
+export function copiesLine({ copied_percent: percent, copied_over: over, copied_changed: changed }) {
+  if (percent == null) return null;
+  return changed ? { text: `Copyscape ${percent}%, changed since`, look: false } : { text: `Copyscape ${percent}%`, look: over };
 }
 
 export const NEXT_RUN = 'within 15 minutes by day and an hour at night';

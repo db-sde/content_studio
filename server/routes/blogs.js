@@ -4,20 +4,24 @@ import { requireRole } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
 import { config } from '../config.js';
 import { requireAiBudget } from '../ai/budget.js';
+import { copyscapeStatus, startCopyCheck } from '../ai/blogCopies.js';
 import { startFactCheck } from '../ai/blogFactCheck.js';
 import { startLinkSearch } from '../ai/blogLinks.js';
+import { startOverlapCheck } from '../ai/blogOverlap.js';
 import { rewriteSection, textOf } from '../ai/blogSection.js';
 import { computeCostUsdForUsage, usdToInr } from '../ai/pricing.js';
 import { getGenerationUsageForDraft } from '../repositories/generationLogsRepo.js';
 import { getCheck } from '../repositories/blogChecksRepo.js';
+import { getBlogSettings, saveBlogSettings } from '../repositories/blogSettingsRepo.js';
 import { getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
 import { BLOG_FIELDS, addTopic, blogLogId, getBlog, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
 import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
 import { getDrafting, getFinishedSteps, getTextBefore, sendBackToDrafting, tryDraftingAgain } from '../repositories/blogDraftingRepo.js';
 import { briefOf } from '../blogDrafting/google.js';
 import { draftSoFar } from '../blogDrafting/steps.js';
+import { copyscapeConfigured } from '../integrations/copyscape.js';
 import { protectAgain, sentHashOf } from '../blogDocs/content.js';
-import { BLOG_ACTIONS, KEYWORD_ROLES, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
+import { BLOG_ACTIONS, COPYSCAPE_RULES, KEYWORD_ROLES, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
 
 // Automated blogs (src/blogs): the board, one blog, saving it and moving it along. Everyone may see the board; only
@@ -129,10 +133,11 @@ const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'o
 const costOf = async (id) => usdToInr(computeCostUsdForUsage(await getGenerationUsageForDraft(blogLogId(id))));
 
 async function blogWithNotes(id) {
-  const [blog, notes, costInr, doc, drafting, brief, before, factCheck, links] = await Promise.all([
-    loadBlog(String(id)), listBlogNotes(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id)
+  const [blog, notes, costInr, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape] = await Promise.all([
+    loadBlog(String(id)), listBlogNotes(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
+    getCheck(id, 'copies'), copyscapeStatus()
   ]);
-  return { ...blog, autoDrafts: config.blogs.drafting, notes, doc, drafting, brief, before, factCheck, links, costInr };
+  return { ...blog, autoDrafts: config.blogs.drafting, notes, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
 }
 
 const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
@@ -166,6 +171,22 @@ blogsRouter.post('/', editorsOnly, asyncRoute(async (req, res) => {
   res.status(201).json({ blog: await blogWithNotes(id) });
 }));
 
+// The Settings tab, for the Admin: what's set, who set it, and how things stand with Copyscape.
+const settingsPage = async () => {
+  const [{ updatedAt, updatedBy }, copyscape] = await Promise.all([getBlogSettings(), copyscapeStatus()]);
+  return { copyscape, updatedAt, updatedBy };
+};
+blogsRouter.get('/settings', requireRole('admin'), asyncRoute(async (req, res) => {
+  res.json({ settings: await settingsPage() });
+}));
+blogsRouter.put('/settings', requireRole('admin'), asyncRoute(async (req, res) => {
+  const { rule, limit } = req.body?.copyscape || {};
+  if (!COPYSCAPE_RULES.includes(rule)) throw fail(400, `The Copyscape rule is one of: ${COPYSCAPE_RULES.join(', ')}`);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 99) throw fail(400, 'The limit has to be a whole number from 1 to 99.');
+  await saveBlogSettings({ rule, limit, userId: req.currentUser.id });
+  res.json({ settings: await settingsPage() });
+}));
+
 blogsRouter.get('/:id', editorsOnly, asyncRoute(async (req, res) => {
   const blog = await loadBlog(req.params.id);
   res.json({ blog: await blogWithNotes(blog.id) });
@@ -181,7 +202,7 @@ blogsRouter.put('/:id', editorsOnly, asyncRoute(async (req, res) => {
   if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
   const changes = readChanges(Object(input), blog);
   if (!Object.keys(changes).length) {
-    res.json({ version: blog.version, updated_at: blog.updated_at, text_key: blog.text_key });
+    res.json({ version: blog.version, updated_at: blog.updated_at, text_key: blog.text_key, wording_key: blog.wording_key, body_key: blog.body_key });
     return;
   }
   if (mayBeSentAgain) throw changedElsewhere(blog);
@@ -269,6 +290,45 @@ blogsRouter.put('/:id/links/dropped', editorsOnly, asyncRoute(async (req, res) =
   if (!(await getLinks(blog.id))?.result?.links.some(link => link.url === url)) throw fail(404, 'This link isn\'t suggested any more.');
   await setLinkDropped(blog.id, url, dropped);
   res.json({ check: await getLinks(blog.id) });
+}));
+
+// "Run checks again": compares the wording with our own pages, in the same way. It costs next to nothing and works on every
+// blog, so it's there while the drafts are switched off, too.
+blogsRouter.post(
+  '/:id/overlap',
+  editorsOnly,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 10, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    const blog = await blogToCheck(req);
+    await startOverlapCheck(blog);
+    res.status(202).json({ check: await getCheck(blog.id, 'overlap') });
+  })
+);
+blogsRouter.get('/:id/overlap', editorsOnly, asyncRoute(async (req, res) => {
+  const { id } = await loadBlog(req.params.id);
+  const [check, costInr] = await Promise.all([getCheck(id, 'overlap'), costOf(id)]);
+  res.json({ check, costInr });
+}));
+
+// "Check with Copyscape": looks for the text on other websites, in the same way. A person saw the price first. It works on
+// every blog, too, whatever the rule says about the drafts.
+blogsRouter.post(
+  '/:id/copies',
+  editorsOnly,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 10, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    if (!copyscapeConfigured()) throw fail(409, 'Copyscape isn\'t connected to Content Studio yet.');
+    const blog = await blogToCheck(req);
+    await startCopyCheck(blog);
+    res.status(202).json({ check: await getCheck(blog.id, 'copies') });
+  })
+);
+blogsRouter.get('/:id/copies', editorsOnly, asyncRoute(async (req, res) => {
+  const { id } = await loadBlog(req.params.id);
+  const [check, costInr] = await Promise.all([getCheck(id, 'copies'), costOf(id)]);
+  res.json({ check, costInr });
 }));
 
 // The Google Doc, for the open blog: asked every minute.

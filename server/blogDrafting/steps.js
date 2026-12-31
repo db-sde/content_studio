@@ -10,9 +10,12 @@
 //
 // `done.before` is there when a Senior sent the blog back to be written again: { note, title, body, faq, ... }, what
 // should change and the blog as it was (blogDraftingRepo.js).
+import { findCopies, pickForCopyscape } from '../ai/blogCopies.js';
 import { partsOf, writeOutline, writePart, writeRest } from '../ai/blogDraft.js';
 import { checkFacts } from '../ai/blogFactCheck.js';
 import { suggestLinks } from '../ai/blogLinks.js';
+import { findOverlap } from '../ai/blogOverlap.js';
+import { copyscapeConfigured } from '../integrations/copyscape.js';
 import { dataForSeoConfigured } from '../integrations/dataForSeo.js';
 import { freeSlug } from '../repositories/blogsRepo.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
@@ -65,15 +68,26 @@ async function finishedDraft({ blog, done }) {
 // isn't. Nothing when the blog had a text already.
 export const draftSoFar = ({ blog, done }) => (blog.body || !done.outline ? {} : { title: done.outline.title, body: bodyOf(done) });
 
+// Copyscape is paid for every search, so its rule picks the drafts first. getCopyscapeHistory counts these two steps, by their
+// names. A draft that wasn't picked says so.
+const LOOKING = 'Looking for the text on other websites';
+const copyscapeSteps = ({ blog, done }) => (copyscapeConfigured() ? [
+  { name: 'pick', doing: LOOKING, run: () => pickForCopyscape() },
+  ...(done.pick?.check ? [{ name: 'copies', doing: LOOKING, run: () => findCopies({ blog }) }] : [])
+] : []);
+const copiesIn = ({ pick, copies }) => copies || (pick && !pick.check ? { picked: false } : null);
+
 export const DRAFTING = [
   { stage: 'drafting', next: 'checks', steps: draftingSteps, changes: finishedDraft },
   {
     stage: 'checks', next: 'senior_review',
-    steps: ({ blog }) => [
+    steps: ({ blog, done }) => [
       { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog }) },
-      { name: 'links', doing: 'Looking for pages to link to', run: () => suggestLinks({ blog }) }
+      { name: 'links', doing: 'Looking for pages to link to', run: () => suggestLinks({ blog }) },
+      { name: 'overlap', doing: 'Comparing it with our own pages', run: () => findOverlap({ blog }) },
+      ...copyscapeSteps({ blog, done })
     ],
     changes: () => ({}),
-    checks: ({ done }) => ({ facts: done.facts, links: done.links })
+    checks: ({ done }) => ({ facts: done.facts, links: done.links, overlap: done.overlap, ...(copiesIn(done) ? { copies: copiesIn(done) } : {}) })
   }
 ];

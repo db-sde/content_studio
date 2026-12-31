@@ -4,7 +4,7 @@ import { BLOG_STAGES, BLOG_STEPS, DRAFTING_STAGES, mayWorkOnBlogs } from '../con
 import { listBlogs, tryDraftingAgain } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
-import { BOARD_TABS, draftingLine, factsLine, waitsForUser, withWhom } from './boardRules';
+import { BOARD_TABS, copiesLine, draftingLine, factsLine, repeatsLine, waitsForUser, withWhom } from './boardRules';
 import { card, input, link, primaryButton, rupees, secondaryButton, td, th } from './styles';
 
 function Figure({ label, value, children }) {
@@ -154,7 +154,11 @@ export function Board({ user, today, onOpen, onAdd }) {
                           {DRAFTING_STAGES.includes(blog.stage) && blog.doing && <p className="mt-0.5 text-[11px] text-muted">{blog.doing}</p>}
                         </td>
                         <td className={`${td} whitespace-nowrap`}>{withWhom(blog, user)}</td>
-                        <td className={`${td} whitespace-nowrap`}><span className={factsLine(blog).look ? 'font-semibold text-orange' : 'text-muted'}>{factsLine(blog).text}</span></td>
+                        <td className={`${td} whitespace-nowrap space-y-0.5`}>
+                          {[factsLine(blog), copiesLine(blog), repeatsLine(blog) && { text: repeatsLine(blog), look: true }].filter(Boolean).map(({ text, look }) => (
+                            <p key={text} className={look ? 'font-semibold text-orange' : 'text-muted'}>{text}</p>
+                          ))}
+                        </td>
                         <td className={`${td} text-right whitespace-nowrap`}>{rupees(blog.costInr)}</td>
                         <td className={`${td} whitespace-nowrap`}>{timeAgo(blog.updated_at)}</td>
                       </tr>

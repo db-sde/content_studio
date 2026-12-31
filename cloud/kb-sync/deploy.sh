@@ -30,6 +30,8 @@ if [ "${BLOG_DRAFTING:-}" = true ]; then printf '\nNOTE: BLOG_DRAFTING is on, so
 else printf '\nNOTE: BLOG_DRAFTING is off in cloud/kb-sync/settings.env, so the job writes no drafts.\n'; fi
 if [ -n "${DATAFORSEO_LOGIN:-}" ]; then SECRETS+=(DATAFORSEO_PASSWORD)
 else printf '\nNOTE: DATAFORSEO_LOGIN is empty in cloud/kb-sync/settings.env, so blogs are written without looking at Google.\n'; fi
+if [ -n "${COPYSCAPE_USERNAME:-}" ]; then SECRETS+=(COPYSCAPE_API_KEY)
+else printf '\nNOTE: COPYSCAPE_USERNAME is empty in cloud/kb-sync/settings.env, so drafts are not compared with other websites.\n'; fi
 for name in "$@"; do
   [[ " ${SECRETS[*]} " == *" $name "* ]] || stop "there is no key called $name. The keys are: ${SECRETS[*]}"
 done
@@ -76,7 +78,7 @@ cp -R package.json package-lock.json server src "$build/source/"
 rm -rf "$build/source/server/data" # a local database, on a developer's computer
 find "$build/source" -name '.env*' -delete
 cp cloud/kb-sync/Dockerfile "$build/source/Dockerfile"
-for name in KB_SHEET_ID KB_FOLDERS WORDPRESS_SITE_URL BLOGS_FOLDER_ID BLOG_SHEET_ROWS BLOG_DRAFTING KB_DAILY_BUDGET_USD KB_MODEL AI_DAILY_BUDGET_USD BLOG_MODEL DATAFORSEO_LOGIN; do
+for name in KB_SHEET_ID KB_FOLDERS WORDPRESS_SITE_URL BLOGS_FOLDER_ID BLOG_SHEET_ROWS BLOG_DRAFTING KB_DAILY_BUDGET_USD KB_MODEL AI_DAILY_BUDGET_USD BLOG_MODEL DATAFORSEO_LOGIN COPYSCAPE_USERNAME; do
   [ -z "${!name:-}" ] || printf "%s: '%s'\n" "$name" "${!name}"
 done > "$build/settings.yaml"
 # Not again by itself when it fails: the next one starts soon enough.

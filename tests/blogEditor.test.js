@@ -185,7 +185,7 @@ test('the board says how a blog\'s fact check went', () => {
   assert.equal(factsLine({ ...blog, facts_to_look_at: 1 }).text, '1 fact to look at');
   assert.deepEqual(factsLine({ ...blog, facts_to_look_at: 0 }), { text: 'Facts checked', look: false });
   assert.deepEqual(factsLine({ ...blog, text_changed: true }), { text: 'Changed since the fact check', look: false });
-  assert.equal(factsLine({ ...blog, facts_checked: false, text_changed: true }).text, 'Not run yet');
+  assert.equal(factsLine({ ...blog, facts_checked: false, text_changed: true }).text, 'Facts not checked yet');
 });
 
 // ---------------------------------------------------------------- the fact check's claims in the text

@@ -5,9 +5,9 @@ import { useActivePolling } from '../utils/useActivePolling';
 // Only while a check is running, which takes a minute or two.
 const ASK_EVERY_MS = 5000;
 
-// A check of an open blog (the fact check, or the search for links), with `again` to have it made of the text as it is
-// now. `first`: how it stood when the blog was opened. `start` saves the blog and starts it, `ask` answers with
-// { check, costInr }, and `onCost` hears what the blog has cost so far.
+// A check of an open blog (the fact check, the search for links, the comparison with our own pages or the one with other
+// websites), with `again` to have it made of the text as it is now. `first`: how it stood when the blog was opened. `start`
+// saves the blog and starts it, `ask` answers with { check, costInr }, and `onCost` hears what the blog has cost so far.
 export function useCheck(first, { start, ask, onCost }) {
   const [check, setCheck] = useState(first);
   const [starting, setStarting] = useState(false);
