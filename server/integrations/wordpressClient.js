@@ -622,8 +622,12 @@ export async function listPublishedPages(pageType) {
 }
 
 // Every published page of one type, by name only: { title, link }. For the knowledge base (kb/livePages.js).
+// A category page only counts once it has a text of its own: before that, it's live with nothing but the website's forms.
+// WordPress makes the excerpt out of that text, and it's a small part of it.
 export async function listLiveTitles(pageType) {
-  return (await listPosts(pageType, 'status=publish&_fields=title,link')).map(post => ({ title: decodeText(htmlToText(post.title?.rendered)), link: post.link }));
+  const needsText = pageType === 'category';
+  const posts = await listPosts(pageType, `status=publish&_fields=title,link${needsText ? ',excerpt' : ''}`);
+  return posts.filter(post => !needsText || htmlToText(post.excerpt?.rendered)).map(post => ({ title: decodeText(htmlToText(post.title?.rendered)), link: post.link }));
 }
 
 // Pages of one type that are no longer live - in Trash, back to draft, or pending review - so the

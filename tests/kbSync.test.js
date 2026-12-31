@@ -55,7 +55,7 @@ async function startWordPress() {
       if (id) return res.json({ content: { raw: wordpress.posts[Number(id) - 1].content } });
       const wanted = req.query.include?.split(',').map(Number);
       return res.json(wordpress.posts.filter(p => p.type === type && p.status === req.query.status && (!wanted || wanted.includes(p.id)))
-        .map(p => ({ id: p.id, title: { rendered: p.title }, link: p.link, modified_gmt: '2026-12-01T10:00:00' })));
+        .map(p => ({ id: p.id, title: { rendered: p.title }, link: p.link, modified_gmt: '2026-12-01T10:00:00', ...(/\bexcerpt\b/.test(req.query._fields) ? { excerpt: { rendered: p.excerpt } } : {}) })));
     }
     if (req.method === 'POST') {
       const post = { id: wordpress.posts.length + 1, type, status: req.body.status, title: req.body.title, link: `https://site.test/${type}/${wordpress.posts.length + 1}/` };
@@ -69,7 +69,7 @@ async function startWordPress() {
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   Object.assign(config.wordpress, { siteUrl: `http://127.0.0.1:${server.address().port}`, appUser: 'editor', appPassword: 'abcd efgh ijkl mnop qrst uvwx' });
   __clearWordPressCachesForTests();
-  wordpress.add = (type, title, link) => wordpress.posts.push({ id: wordpress.posts.length + 1, type, status: 'publish', title, link });
+  wordpress.add = (type, title, link, excerpt = '') => wordpress.posts.push({ id: wordpress.posts.length + 1, type, status: 'publish', title, link, excerpt });
   wordpress.close = () => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); };
   return wordpress;
 }
@@ -346,6 +346,21 @@ test('WordPress says which pages are live, whoever published them', async () => 
   wordpress.posts = wordpress.posts.filter(p => p.type !== 'posts');
   await fullSync();
   assert.deepEqual(await live(), { 'nmims-mba': 'https://site.test/nmims-mba/' });
+});
+
+test('a category page is found under its short name on the website, once it has a text there', async () => {
+  const category = (id, course, title) => google.addPage(id, { scope: 'Not University-Specific', course, specialization: 'Not applicable (category page)', pageType: 'Category Page', title, parent: 'courses', text: `All about the ${course}.` });
+  category('mba', 'Online MBA', 'Copy of Dedicated Online MBA Page');
+  category('mca', 'Online MCA', 'Dedicated Online MCA Page');
+  wordpress.add('category-page', 'Online MBA', 'https://site.test/online-mba/', '<p>Everything you need to know &hellip;</p>\n');
+  wordpress.add('category-page', 'Online MCA', 'https://site.test/online-mca/', '\n');
+  const live = async () => Object.fromEntries((await pages()).filter(p => p.wp_status === 'live').map(p => [p.drive_file_id, p.wp_url]));
+  await syncKnowledgeBase();
+  assert.deepEqual(await live(), { mba: 'https://site.test/online-mba/' });
+
+  wordpress.posts.at(-1).excerpt = '<p>What is an online MCA?</p>';
+  await fullSync();
+  assert.deepEqual(await live(), { mba: 'https://site.test/online-mba/', mca: 'https://site.test/online-mca/' });
 });
 
 test('a page is taken in as soon as it\'s published', async () => {
