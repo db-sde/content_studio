@@ -33,22 +33,23 @@ const NOT_FINISHED = {
 };
 export const unusable = (message) => new KnowledgeBaseError(message, 'unusable');
 
-// Claude's answer: text, or with a `schema` what its JSON says. `part`: what it's for, for the AI log.
-export async function ask({ blog, part, instructions, cachedPrefix = null, prompt, facts, schema, maxTokens = MAX_TOKENS }) {
+// Claude's answer: text, or with a `schema` what its JSON says. `part`: what it's for, and `logId`: whose it is, for the AI log.
+// `instructions(style)` gets the style in use (getActiveStyle).
+export async function ask({ blog, logId = blogLogId(blog.id), part, instructions, cachedPrefix = null, prompt, facts, schema, maxTokens = MAX_TOKENS }) {
   const style = await getActiveStyle();
   const model = config.blogModel;
   let answer;
   try {
     answer = await anthropicProvider.complete({
-      system: instructions(style.style_json), cachedPrefix, prompt, model, schema, effort: 'medium', maxTokens, timeoutMs: TIMEOUT_MS, stream: true
+      system: instructions(style), cachedPrefix, prompt, model, schema, effort: 'medium', maxTokens, timeoutMs: TIMEOUT_MS, stream: true
     });
   } catch (e) {
-    console.error(`[blogs] blog ${blog.id}, ${part}:`, e.message);
+    console.error(`[blogs] ${logId}, ${part}:`, e.message);
     throw problemOf(e);
   }
   // What was paid for is counted, also when the answer can't be used.
   await insertGenerationLog({
-    draftId: blogLogId(blog.id), pageType: 'automated_blog', fieldKey: part, attemptNumber: 1, model,
+    draftId: logId, pageType: 'automated_blog', fieldKey: part, attemptNumber: 1, model,
     prompt: prompt.slice(0, LOGGED_CHARS), factsJson: JSON.stringify(facts), styleVersion: style.version, output: answer.text, ...answer.usage
   });
   if (answer.stopReason !== 'end_turn') throw unusable(NOT_FINISHED[answer.stopReason] || `Claude didn't finish its answer (${answer.stopReason}).`);
@@ -64,4 +65,5 @@ export const object = (properties) => ({ type: 'object', properties, required: O
 export const list = (items) => ({ type: 'array', items });
 export const text = { type: 'string' };
 
+export const oneLine = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
 export const tag = (name, content) => `<${name}>\n${typeof content === 'string' ? content : JSON.stringify(content)}\n</${name}>`;

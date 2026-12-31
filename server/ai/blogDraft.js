@@ -1,15 +1,13 @@
 // Writes the draft of an automated blog, one part at a time (server/blogDrafting/steps.js says which): the outline, each
 // section, then the FAQ and what search engines show. Like a rewritten section (blogSection.js), a draft may only have
 // figures from the knowledge base's facts; which of its figures aren't in them is looked up in the text itself.
-import { ask, list, object, tag, text, unusable } from './blogClaude.js';
-import { FACT_RULES, HTML_RULES, figuresToCheck, protectedIn, sectionHtmlFrom, textOf } from './blogSection.js';
+import { ask, list, object, oneLine, tag, text, unusable } from './blogClaude.js';
+import { FACT_RULES, HTML_RULES, figuresToCheck, protectedIn, sectionHtmlFrom, styleRules, textOf } from './blogSection.js';
 import { SEO_TARGETS } from '../../src/config/summaryPages.js';
 import { slugOf } from '../../src/config/blogs.js';
 
 const MAX_SECTIONS = 10;
 const WORDS = { introduction: 80, least: 100, most: 450 };
-
-const oneLine = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, most).trim();
 
 const aboutBlog = (blog, title) => tag('blog', {
   ...(title ? { title } : {}), topic: blog.topic, angle: blog.angle, keywords: blog.keywords,
@@ -107,8 +105,7 @@ export async function writeOutline({ blog, google = null, material, before = nul
 
 const partInstructions = (style) => `You write a blog for DegreeBaba, a website that helps students in India choose online and distance degrees. You write it part by part, from an outline. A Senior content writer reviews it before it's published.
 
-Follow this editorial style profile exactly (structured JSON, not a suggestion):
-${JSON.stringify(style)}
+${styleRules(style)}
 
 Facts:
 ${FACT_RULES}
@@ -156,8 +153,7 @@ const restInstructions = (style) => {
   const { seo_title: title, meta_description: meta } = SEO_TARGETS;
   return `You finish a blog of DegreeBaba, a website that helps students in India choose online and distance degrees. Its text is in <text>. You write its FAQ and what search engines show.
 
-Follow this editorial style profile exactly (structured JSON, not a suggestion):
-${JSON.stringify(style)}
+${styleRules(style)}
 
 - faq: four to six questions that readers of this blog ask next, each answered in one to three sentences. Prefer what <text> doesn't answer in full. If there is a <people_ask>, those are questions people type into Google: start from the ones that fit this blog. Use the keywords where they read naturally.
 - seo_titles: three different ones, each ${title.min} to ${title.max} characters long, with the primary keyword near the start.

@@ -9,7 +9,7 @@ import { ACTIVITY_TABS, activityLine, clockTime, groupActivity } from './phoneLo
 function Entry({ item }) {
   const { who, before, title, after, badge, tone } = activityLine(item);
   return (
-    <PhoneLink to={`/pages/${item.draftId}`} className="ph-entry">
+    <PhoneLink to={item.blogId ? `/blogs/${item.blogId}` : `/pages/${item.draftId}`} className="ph-entry">
       <Avatar name={item.by} />
       <span className="ph-grow">
         <span className="ph-block"><b>{who}</b> {before} <b>{title}</b> {after}</span>

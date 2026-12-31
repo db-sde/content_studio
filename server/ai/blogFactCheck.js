@@ -13,6 +13,7 @@ import { lookUp, questionsFor } from '../blogDrafting/material.js';
 import { figuresWithUnits, haveFigures } from '../kb/factValues.js';
 import { subjectsOf } from '../kb/search.js';
 import { listFactsToCompare } from '../repositories/kbFactsRepo.js';
+import { decoded } from '../utils/blogHtml.js';
 import { isOwnPage } from '../../src/config/blogs.js';
 
 // A long blog has a hundred figures, each with a line of its own in the answer. Only what's written is paid for.
@@ -24,8 +25,7 @@ const oneLine = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
 // ---------------------------------------------------------------- the blog, line by line
 
-const ENTITIES = { '&nbsp;': ' ', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': '\'', '&amp;': '&' };
-const plain = (html) => oneLine(html.replace(/<[^>]+>/g, '').replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, e => ENTITIES[e]));
+const plain = (html) => oneLine(decoded(html.replace(/<[^>]+>/g, '')));
 
 // A blog's lines: a paragraph, a heading, a list item or a table's row (its cells with " | " between them) each.
 // `part`: which of the blog's fields it's in. `links`: the words in it that link somewhere, [{ words, href }].

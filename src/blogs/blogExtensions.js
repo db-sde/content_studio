@@ -1,4 +1,4 @@
-import { Extension, Mark } from '@tiptap/react';
+import { Extension, Mark, createDocument, getSchema } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import { TableKit } from '@tiptap/extension-table';
@@ -57,3 +57,6 @@ export const blogExtensions = [
 // put there on opening (added later, it would be the first thing Undo takes away) and left out of what's stored.
 export const contentOf = (body) => (!body || body.endsWith('</p>') ? body : `${body}<p></p>`);
 export const bodyOf = (editor) => editor.getHTML().replace(/(<p><\/p>)+$/, '');
+
+// A blog's text as the editor would have it, where there's no editor.
+export const docOf = (body) => createDocument(body, getSchema(blogExtensions));

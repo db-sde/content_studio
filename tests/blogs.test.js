@@ -34,7 +34,8 @@ async function blogAt(stage) {
   if (stage === 'topic_approved') return id;
   await act(id, 'start_writing');
   await save(id, written());
-  if (stage === 'admin_review') await act(id, 'send_to_admin', senior, { message: 'Ready' });
+  if (['admin_review', 'wp_draft'].includes(stage)) await act(id, 'send_to_admin', senior, { message: 'Ready' });
+  if (stage === 'wp_draft') await act(id, 'approve', admin);
   assert.equal((await read(id)).stage, stage);
   return id;
 }
@@ -77,7 +78,7 @@ test('a topic the Admin approved is for any Senior until someone writes it', asy
 
 test('only the right person can move a blog, and only from the right stage', async () => {
   const people = { intern, senior, admin };
-  for (const stage of ['topic_suggested', 'topic_approved', 'senior_review', 'admin_review', 'rejected']) {
+  for (const stage of ['topic_suggested', 'topic_approved', 'senior_review', 'admin_review', 'wp_draft', 'rejected']) {
     const id = await blogAt(stage);
     for (const [action, spec] of Object.entries(BLOG_ACTIONS)) {
       for (const [role, user] of Object.entries(people)) {
@@ -107,7 +108,7 @@ test('an Intern sees the board, but can\'t open, add or change a blog', async ()
 
 test('who may change a blog follows its stage', async () => {
   const people = { senior, admin };
-  for (const stage of ['topic_suggested', 'topic_approved', 'senior_review', 'admin_review', 'rejected']) {
+  for (const stage of ['topic_suggested', 'topic_approved', 'senior_review', 'admin_review', 'wp_draft', 'rejected']) {
     const id = await blogAt(stage);
     for (const [role, user] of Object.entries(people)) {
       const r = await save(id, { summary: `By ${role} at ${stage}` }, user);

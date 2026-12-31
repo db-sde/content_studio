@@ -82,7 +82,7 @@ async function pageForAdmin(overrides, { edits, note } = {}) {
 }
 
 test('only the Admin can read these', async () => {
-  for (const path of ['queue', 'activity', 'pages/draft_1', 'pages/draft_1/publish-check']) {
+  for (const path of ['queue', 'blogs', 'activity', 'pages/draft_1', 'pages/draft_1/publish-check']) {
     assert.equal((await t.api(senior, 'GET', `/api/review/${path}`)).status, 403, path);
     assert.equal((await t.api(null, 'GET', `/api/review/${path}`)).status, 401, path);
   }
@@ -268,7 +268,10 @@ test('addresses: each screen has one, anything else is the queue', () => {
   assert.deepEqual(parseRoute('#/pages/draft_12/send-back'), { name: 'page', id: 'draft_12', sendingBack: true });
   assert.deepEqual(parseRoute('#/publish/draft_12'), { name: 'publish', id: 'draft_12' });
   assert.deepEqual(parseRoute('#/activity'), { name: 'activity' });
-  for (const other of ['', '#', '#/pages', '#/pages/../x', '#/publish/draft_1/send-back']) assert.deepEqual(parseRoute(other), { name: 'queue' });
+  assert.deepEqual(parseRoute('#/blogs'), { name: 'blogs' });
+  assert.deepEqual(parseRoute('#/blogs/12'), { name: 'blog', id: 12, sheet: null });
+  for (const sheet of ['approve', 'send-back', 'take-back']) assert.deepEqual(parseRoute(`#/blogs/12/${sheet}`), { name: 'blog', id: 12, sheet });
+  for (const other of ['', '#', '#/pages', '#/pages/../x', '#/publish/draft_1/send-back', '#/blogs/draft_1', '#/blogs/12/delete']) assert.deepEqual(parseRoute(other), { name: 'queue' });
   assert.equal(pathOfItem({ id: 'draft_1', status: 'approved' }), '/publish/draft_1');
 });
 

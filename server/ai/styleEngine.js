@@ -1,11 +1,11 @@
-import { getActiveStyleVersion } from '../repositories/styleVersionsRepo.js';
+import { getActiveStyleVersion, withoutBlogs } from '../repositories/styleVersionsRepo.js';
 
 let cached = null;
 
 // Loads the single active editorial_style_versions row, cached for the process lifetime since it
 // rarely changes. Explicitly invalidated by clearStyleCache() whenever the Style Evolution
 // workflow activates a new version, so a newly-activated style takes effect immediately rather
-// than requiring a server restart.
+// than requiring a server restart. `style_json` is what every text follows, `blogRules` what only blogs follow as well.
 export async function getActiveStyle() {
   if (cached) return cached;
 
@@ -14,7 +14,8 @@ export async function getActiveStyle() {
     throw new Error('No active editorial_style_versions row found — this should have been seeded on boot.');
   }
 
-  cached = { version: row.version, style_json: JSON.parse(row.style_json) };
+  const style = JSON.parse(row.style_json);
+  cached = { version: row.version, style_json: withoutBlogs(style), blogRules: style.blogs?.rules || [] };
   return cached;
 }
 

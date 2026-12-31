@@ -6,26 +6,21 @@ import { useToast } from '../context/ToastContext';
 import { AddTopic } from './AddTopic';
 import { BlogEditor } from './BlogEditor';
 import { Board } from './Board';
+import { MOVED } from './boardRules';
 import { DraftingPage } from './DraftingPage';
+import { ReviewPage } from './ReviewPage';
 import { SettingsTab } from './SettingsTab';
+import { StyleTab } from './StyleTab';
 import { TopicPage } from './TopicPage';
 import { link } from './styles';
 
-const MOVED = {
-  approve_topic: 'Topic approved.',
-  reject_topic: 'Topic rejected. It stays in the list of rejected topics.',
-  send_to_admin: 'Sent to the Admin.',
-  send_back: 'Sent back to the Senior, with your note.',
-  redraft: 'Content Studio writes it again, with your note.',
-  pull: 'The Google Doc\'s version is in Content Studio now.'
-};
-
 // One blog: its topic page until it's written, a page that says how far it is while Content Studio writes it, then the
-// editor.
+// editor. The Admin first gets the review page for one that's sent to them, and opens the editor from there.
 function BlogScreen({ id, role, onBack }) {
   const [blog, setBlog] = useState(null);
   const [error, setError] = useState('');
   const [opened, setOpened] = useState(0);
+  const [editing, setEditing] = useState(false);
   const toast = useToast();
 
   useEffect(() => {
@@ -56,7 +51,10 @@ function BlogScreen({ id, role, onBack }) {
   }
   const page = { blog, role, onBack, onMoved: moved, onReload: reload };
   if (DRAFTING_STAGES.includes(blog.stage)) return <DraftingPage key={opened} {...page} />;
-  return ['topic_suggested', 'topic_approved', 'rejected'].includes(blog.stage) ? <TopicPage key={opened} {...page} /> : <BlogEditor key={opened} {...page} />;
+  const forReview = role === 'admin' && ['admin_review', 'wp_draft'].includes(blog.stage);
+  if (forReview && !editing) return <ReviewPage key={opened} {...page} onEdit={() => setEditing(true)} />;
+  const backToReview = forReview ? async () => { show(await getBlog(id)); setEditing(false); } : null;
+  return ['topic_suggested', 'topic_approved', 'rejected'].includes(blog.stage) ? <TopicPage key={opened} {...page} /> : <BlogEditor key={opened} {...page} onReview={backToReview} />;
 }
 
 // The Blogs tab. `openBlogId`: the blog that's open, if any (the bell and Activity open one, too).
@@ -79,10 +77,11 @@ export function BlogsHome({ user, today, openBlogId, onOpenBlog, onOpenDraft }) 
     <>
       {user.role === 'admin' && (
         <div className="max-w-6xl w-full mx-auto px-6 pt-6 -mb-2">
-          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}{tabButton('settings', 'Settings')}</div>
+          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}{tabButton('style', 'Style learning')}{tabButton('settings', 'Settings')}</div>
         </div>
       )}
       {tab === 'knowledge-base' && <KnowledgeBasePanel onOpenDraft={onOpenDraft} />}
+      {tab === 'style' && <StyleTab onOpen={onOpenBlog} />}
       {tab === 'settings' && <SettingsTab />}
       {tab === 'pipeline' && <Board user={user} today={today} onOpen={onOpenBlog} onAdd={() => setAdding(true)} />}
     </>

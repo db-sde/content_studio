@@ -7,7 +7,7 @@ export const BOARD_TABS = [
   { key: 'drafting', name: 'Drafting', stages: ['topic_approved', 'drafting', 'checks'] },
   { key: 'senior', name: 'Senior review', stages: ['senior_review'] },
   { key: 'admin', name: 'Admin review', stages: ['admin_review'] },
-  { key: 'wordpress', name: 'WordPress draft', stages: ['wp_draft'] },
+  { key: 'approved', name: 'Approved', stages: ['wp_draft'] },
   { key: 'published', name: 'Published', stages: ['published'] },
   { key: 'rejected', name: 'Rejected', stages: ['rejected'] }
 ];
@@ -55,3 +55,15 @@ export function draftingLine(drafting) {
   if (drafting?.problem) return drafting.stopped ? drafting.problem : `${drafting.problem} It's tried again by itself.`;
   return drafting?.doing || `Goes on at the next run, ${NEXT_RUN}.`;
 }
+
+// What the person is told once a blog has moved.
+export const MOVED = {
+  approve_topic: 'Topic approved.',
+  reject_topic: 'Topic rejected. It stays in the list of rejected topics.',
+  send_to_admin: 'Sent to the Admin.',
+  send_back: 'Sent back to the Senior, with your note.',
+  approve: 'Approved. It waits for WordPress now, and nothing is live yet.',
+  take_back: 'The approval is taken back. The blog is in your review again.',
+  redraft: 'Content Studio writes it again, with your note.',
+  pull: 'The Google Doc\'s version is in Content Studio now.'
+};

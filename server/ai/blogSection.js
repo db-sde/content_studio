@@ -56,10 +56,16 @@ export const HTML_RULES = `- Tags: <p>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, 
 - Put <span data-locked="fact"> around each figure or approval you took from <facts>, and only around those few words.
 - Put <span data-locked="keyword"> around a keyword from <blog> where you use it word for word. Use one only where it reads naturally, and with the capitals it has in a normal sentence: "NMIMS online MBA fees", not "nmims online mba fees".`;
 
+// The style in use, as every text of a blog follows it. `style`: from getActiveStyle.
+export const styleRules = ({ style_json: profile, blogRules }) => `Follow this editorial style profile exactly (structured JSON, not a suggestion):
+${JSON.stringify(profile)}${blogRules.length ? `
+
+DegreeBaba's own rules for its blogs. Where one of them says something else than the profile, follow the rule. Only the rules for facts below go before them:
+${blogRules.map(rule => `- ${rule}`).join('\n')}` : ''}`;
+
 export const buildSystemPrompt = (style) => `You write for DegreeBaba, a website that helps students in India choose online and distance degrees. You rewrite ONE section of a blog. A person compares your text with the old one and picks.
 
-Follow this editorial style profile exactly (structured JSON, not a suggestion):
-${JSON.stringify(style)}
+${styleRules(style)}
 
 Facts:
 ${FACT_RULES}
@@ -169,7 +175,7 @@ export async function rewriteSection({ blog, heading, html }) {
   let answer;
   try {
     answer = await anthropicProvider.complete({
-      system: buildSystemPrompt(style.style_json), cachedPrefix: brief, prompt, model, effort: 'medium', maxTokens: MAX_TOKENS, timeoutMs: TIMEOUT_MS, maxRetries: 0
+      system: buildSystemPrompt(style), cachedPrefix: brief, prompt, model, effort: 'medium', maxTokens: MAX_TOKENS, timeoutMs: TIMEOUT_MS, maxRetries: 0
     });
   } catch (e) {
     console.error('[blogs] a section couldn\'t be written:', e.message);

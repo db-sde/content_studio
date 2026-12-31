@@ -1,5 +1,7 @@
 // The rules behind the Admin's phone screens, apart from the components so they can be tested
-// without a browser (tests/reviewOnPhone.test.js).
+// without a browser (tests/reviewOnPhone.test.js, tests/blogReview.test.js).
+import { copiesLine, factsLine, repeatsLine } from '../blogs/boardRules.js';
+import { BLOG_STAGES } from '../config/blogs.js';
 
 // Asked once, when the app loads: a desktop window dragged narrow later must not swap the editor away
 // from under someone. A phone held sideways is wide, hence the second rule.
@@ -9,6 +11,9 @@ export const isPhoneScreen = ({ width, coarsePointer, shortSide }) => width < 50
 export function parseRoute(hash) {
   const path = String(hash || '').replace(/^#/, '');
   if (path === '/activity') return { name: 'activity' };
+  if (path === '/blogs') return { name: 'blogs' };
+  const blog = /^\/blogs\/(\d{1,9})(?:\/(send-back|approve|take-back))?$/.exec(path);
+  if (blog) return { name: 'blog', id: Number(blog[1]), sheet: blog[2] || null };
   const m = /^\/(pages|publish|published)\/(draft_\d+)(\/send-back)?$/.exec(path);
   if (!m || (m[3] && m[1] !== 'pages')) return { name: 'queue' };
   if (m[1] === 'pages') return { name: 'page', id: m[2], sendingBack: !!m[3] };
@@ -88,6 +93,7 @@ export const shownUrl = (url) => String(url || '').replace(/^https?:\/\//i, '');
 
 // The quick notes on the send-back sheet add a line; tapping one twice doesn't repeat it.
 export const QUICK_NOTES = ['Add a source', 'Fix formatting', 'Missing field'];
+export const BLOG_QUICK_NOTES = ['Check the facts', 'Add links to our pages', 'Fix formatting'];
 export function addQuickNote(note, text) {
   const lines = note.split('\n').map(l => l.trim());
   if (lines.includes(text)) return note;
@@ -101,6 +107,32 @@ export function sendBackTargets({ reviewer, writer }) {
     { id: 'senior', name: reviewer || 'The Senior', detail: 'Senior review · all Seniors see it', button: reviewer ? firstName(reviewer) : 'the Senior' },
     { id: 'intern', name: writer || 'All interns', detail: 'Intern editing', button: writer ? firstName(writer) : 'the interns' }
   ];
+}
+
+// --- Blogs ---------------------------------------------------------------------------------------
+// Where a blog is, for the Admin: the badge at the top, and the line at the bottom of its screen.
+const BLOG_STATUS = {
+  admin_review: { label: 'Your review', tone: 'b', note: 'Approving asks once more. Nothing goes live by it.' },
+  wp_draft: { label: 'Approved', tone: 'g', note: 'It waits for WordPress. Nothing is live yet.' },
+  senior_review: { label: 'With the Senior', tone: 'n', note: 'This blog is with the Senior now. It comes back here when they send it to you.' },
+  published: { label: 'Published', tone: 'g', note: 'This blog is published.' }
+};
+export const blogStatus = (stage) => BLOG_STATUS[stage]
+  || { label: BLOG_STAGES[stage].label, tone: 'n', note: 'This blog is being written. It comes back here when the Senior sends it to you.' };
+
+// What the list says about a blog's checks: [{ text, tone }]. Green only for what was checked, for the text as it is now.
+export function blogBadges(blog) {
+  const facts = factsLine(blog);
+  const copies = copiesLine(blog);
+  const repeats = repeatsLine(blog);
+  const badge = (text, look, fine) => ({ text, tone: look ? 'a' : fine ? 'g' : 'n' });
+  return [
+    blog.doc_changed && badge('Google Doc changed', true),
+    badge(facts.text, facts.look, blog.facts_checked && !blog.text_changed),
+    copies && badge(copies.text, copies.look, !blog.copied_changed),
+    repeats && badge(repeats, true),
+    blog.own_links ? badge(`${blog.own_links} ${blog.own_links === 1 ? 'link' : 'links'}`) : badge('No links to our pages', true)
+  ].filter(Boolean);
 }
 
 // --- Publishing ----------------------------------------------------------------------------------

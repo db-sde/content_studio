@@ -25,6 +25,17 @@ export const getCopyCheck = (id) => getJSON(`/api/blogs/${id}/copies`);
 // What the Admin set for the blogs: { copyscape, updatedAt, updatedBy } (copyscapeStatus in server/ai/blogCopies.js).
 export const getBlogSettings = () => getJSON('/api/blogs/settings').then(r => r.settings);
 export const saveBlogSettings = ({ copyscape }) => putJSON('/api/blogs/settings', { copyscape }).then(r => r.settings);
+// How people changed the wording of Content Studio's drafts, and the style that's learned from it, for the Admin: { examples,
+// counts, inUse, proposal, lastTurnedOn, priceInr, autoDrafts } (stylePage in server/routes/blogs.js).
+export const getBlogStyle = () => getJSON('/api/blogs/style').then(r => r.style);
+// Leaves an example out, or takes that back. Answers with the same.
+export const setExampleLeftOut = (id, leftOut) => putJSON(`/api/blogs/style/examples/${id}`, { leftOut }).then(r => r.style);
+// "Find the rules": answers at once with the proposal, which Claude then works on: { id, running, problem, rules, examples,
+// outdated } (getProposal in server/repositories/blogStyleRulesRepo.js).
+export const findStyleRules = () => postJSON('/api/blogs/style/rules', {}).then(r => r.proposal);
+export const getStyleProposal = () => getJSON('/api/blogs/style/proposal').then(r => r.proposal);
+// `decision`: turn_on, keep (the version in use) or take_back (the change that was turned on last). Answers like getBlogStyle.
+export const decideStyle = (id, decision) => postJSON(`/api/blogs/style/proposals/${id}`, { decision }).then(r => r.style);
 // Drops a suggested link, or takes that back.
 export const setLinkDropped = (id, { url, dropped }) => putJSON(`/api/blogs/${id}/links/dropped`, { url, dropped }).then(r => r.check);
 // How the blog's Google Doc stands, or null.
