@@ -55,8 +55,9 @@ export function SheetProblem({ doc }) {
   return <span className="text-danger">· Its row in the content sheet isn&apos;t up to date: {doc.sheetProblem} It&apos;s tried again by itself.</span>;
 }
 
-// Someone changed the Google Doc itself. `onPull` is for whoever may change the blog now; it may fail.
-export function DocChanged({ changed, onCompare, onPull }) {
+// Someone changed the Google Doc itself. `onPull` is for whoever may change the blog now; it may fail. `otherwise`: what to do
+// without it.
+export function DocChanged({ changed, onCompare, onPull, otherwise = 'that version has to be pulled in here first, by whoever has the blog now.' }) {
   const [busy, setBusy] = useState(false);
   const pull = async () => {
     setBusy(true);
@@ -65,7 +66,7 @@ export function DocChanged({ changed, onCompare, onPull }) {
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 my-4 rounded-xl border border-orange/30 bg-orange-soft px-4 py-3 text-xs text-navy">
       <p className="flex-1 min-w-64">
-        <strong>{changed.by || 'Someone'} edited the Google Doc in Drive</strong> {timeAgo(changed.at)}. Drive is the master copy, so {onPull ? 'pull that version in before you go on here.' : 'that version has to be pulled in here first, by whoever has the blog now.'}
+        <strong>{changed.by || 'Someone'} edited the Google Doc in Drive</strong> {timeAgo(changed.at)}. Drive is the master copy, so {onPull ? 'pull that version in before you go on here.' : otherwise}
       </p>
       <button type="button" className={secondaryButton} onClick={onCompare}>Compare</button>
       {onPull && <button type="button" className={primaryButton} disabled={busy} onClick={pull}>{busy ? 'One moment…' : 'Pull Drive version'}</button>}

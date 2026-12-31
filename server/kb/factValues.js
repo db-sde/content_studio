@@ -85,6 +85,9 @@ export const figuresWithUnits = (text) => [
   ...(String(text ?? '').match(/\b[AB]\+{1,2}/g) || []).map(grade => ({ number: grade, means: grade }))
 ];
 
+// A text without them, in small letters.
+export const withoutFigures = (text) => plainNumbers(text).replace(FIGURE, ' ');
+
 // Whether facts have all of a text's figures, however they're written there.
 export function haveFigures(facts, text) {
   const known = new Set(facts.flatMap(f => figuresWithUnits(`${f.value} ${f.year || ''}`)).flatMap(f => [f.number, f.means]));

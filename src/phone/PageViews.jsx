@@ -7,7 +7,7 @@ const EditedMark = () => <p className="ph-edited"><Pencil size={13} aria-hidden=
 
 // How long a search result's line may be before Google cuts it.
 const SEO_LIMITS = { seo_title: ['SEO title', 60], meta_description: ['Meta description', 160] };
-function SeoLine({ field }) {
+export function SeoLine({ field }) {
   const [label, limit] = SEO_LIMITS[field.key];
   const length = field.value.trim().length;
   return (

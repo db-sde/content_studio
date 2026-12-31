@@ -38,9 +38,8 @@ function roundHalfEven(x) {
 export function wordCount(text) {
   return String(text || '').split(/\s+/).filter(Boolean).length;
 }
-export function readingTimeOf(text) {
-  return `${Math.max(1, roundHalfEven(wordCount(text) / 200))} min read`;
-}
+export const readingTimeFor = (words) => `${Math.max(1, roundHalfEven(words / 200))} min read`;
+export const readingTimeOf = (text) => readingTimeFor(wordCount(text));
 
 // The summary's bullet points (<li> items), for the "aim for 4-5" hint.
 export function countBullets(html) {

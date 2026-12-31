@@ -8,7 +8,7 @@ export const BLOG_STAGES = {
   checks: { label: 'Checks', step: 1 },
   senior_review: { label: 'Senior review', step: 2 },
   admin_review: { label: 'Admin review', step: 3 },
-  wp_draft: { label: 'WordPress draft', step: 4 },
+  wp_draft: { label: 'Approved, waiting for WordPress', step: 4 },
   published: { label: 'Published', step: 5 },
   rejected: { label: 'Rejected', step: 0 }
 };
@@ -23,6 +23,7 @@ export const MAX_DRAFTING_TRIES = 3;
 
 // Every way a person can move a blog. `needs`: what must be filled in first (see missingIn). `needsMessage`: the
 // person has to say why. `whenStopped`: only while Content Studio can't go on with it, or its drafts are switched off.
+// `docPulledIn`: not while its Google Doc has changes that aren't in the blog yet.
 const EDITORS = ['senior', 'admin'];
 export const BLOG_ACTIONS = {
   approve_topic: { from: 'topic_suggested', to: 'topic_approved', roles: EDITORS, needs: 'topic' },
@@ -33,7 +34,10 @@ export const BLOG_ACTIONS = {
   // Content Studio writes it again. The message says what should change.
   redraft: { from: 'senior_review', to: 'drafting', roles: EDITORS, needsMessage: true },
   send_to_admin: { from: 'senior_review', to: 'admin_review', roles: EDITORS, needs: 'blog' },
-  send_back: { from: 'admin_review', to: 'senior_review', roles: ['admin'], needsMessage: true }
+  send_back: { from: 'admin_review', to: 'senior_review', roles: ['admin'], needsMessage: true },
+  // Nothing goes to the website by this: the blog waits for WordPress, and nobody can change it until then.
+  approve: { from: 'admin_review', to: 'wp_draft', roles: ['admin'], needs: 'blog', docPulledIn: true },
+  take_back: { from: 'wp_draft', to: 'admin_review', roles: ['admin'] }
 };
 
 export const mayWorkOnBlogs = (role) => EDITORS.includes(role);

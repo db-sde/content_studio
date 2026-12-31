@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Check, CircleAlert, Globe, Undo2 } from 'lucide-react';
-import { approveDraft } from '../services/draftsClient.js';
+import { approveDraft, revertToIntern, revertToSenior } from '../services/draftsClient.js';
 import { getReviewPage } from '../services/reviewClient.js';
 import { useToast } from '../context/ToastContext.jsx';
 import { Avatar, Badge, Loading, Problem, Tabs, TopBar } from './parts.jsx';
 import { AsThePage, FieldByField } from './PageViews.jsx';
 import SendBackSheet from './SendBackSheet.jsx';
-import { firstName, timeAgo } from './phoneLogic.js';
+import { QUICK_NOTES, firstName, pageTypeOf, sendBackTargets, timeAgo } from './phoneLogic.js';
 import { useLoad } from './useLoad.js';
 import { go, goBack } from './usePhoneRoute.js';
 
@@ -60,6 +60,13 @@ export default function PreviewScreen({ id, sendingBack, onMoved }) {
     }
   };
 
+  const sendItBack = async (target, note) => {
+    await (target.id === 'senior' ? revertToSenior : revertToIntern)(id, note);
+    onMoved(id);
+    toast.success(`Sent back to ${target.button}.`);
+    go('/pages', { replace: true });
+  };
+
   return (
     <>
       <TopBar title={data?.page.title || 'Page'}>{status && <Badge tone={status.tone}>{status.label}</Badge>}</TopBar>
@@ -98,9 +105,8 @@ export default function PreviewScreen({ id, sendingBack, onMoved }) {
         </div>
       )}
       {data && inReview && sendingBack && (
-        <SendBackSheet page={data.page} reviewer={data.reviewer} writer={data.writer} draft={sendBack} onDraft={setSendBack}
-          onClose={() => goBack(`/pages/${id}`)}
-          onSent={(who) => { onMoved(id); toast.success(`Sent back to ${who}.`); go('/pages', { replace: true }); }} />
+        <SendBackSheet about={`${data.page.title} · ${pageTypeOf(data.page.pageType).noun}`} shownOn="the draft" targets={sendBackTargets(data)} quickNotes={QUICK_NOTES}
+          draft={sendBack} onDraft={setSendBack} onSend={sendItBack} onClose={() => goBack(`/pages/${id}`)} />
       )}
     </>
   );

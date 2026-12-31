@@ -23,13 +23,21 @@ export const wordingKey = (b) => `md5(jsonb_build_array(${plainBody(b)}, ${b}.fa
 export const bodyKey = (b) => `md5(${plainBody(b)})`;
 const allKeys = (b) => `${textKey(b)} AS text_key, ${wordingKey(b)} AS wording_key, ${bodyKey(b)} AS body_key`;
 
+// The start of this month in India, as the database writes times.
+function startOfMonth(now = new Date()) {
+  const inIndia = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+  const start = Date.UTC(inIndia.getUTCFullYear(), inIndia.getUTCMonth(), 1) - 5.5 * 60 * 60 * 1000;
+  return new Date(start).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 let listCache = { fingerprint: null, list: null };
 
 // Every blog as the board shows it, without its text, and what its AI calls used per model: { blogs, usage }.
-// `usage` says which of it is from `monthStart` on. Polled by every open board, so one small question first: has
-// anything changed?
-export async function listBlogs(monthStart) {
+// `usage` says which of it is from this month. Polled by every open board, so one small question first: has
+// anything changed? The same answer is the same object.
+export async function listBlogs() {
   const db = await getDb();
+  const monthStart = startOfMonth();
   const { rows: [stamp] } = await db.query(`
     SELECT
       (SELECT md5(string_agg(id || ':' || xmin::text, ',' ORDER BY id)) FROM blogs) AS blogs_fp,
@@ -68,6 +76,33 @@ export async function listBlogs(monthStart) {
   ]);
   listCache = { fingerprint, list: { blogs, usage } };
   return listCache.list;
+}
+
+// What a phone's list of blogs says besides that: who sent each one to the Admin last, when, and whether with a note; how
+// many words it has and how many links to our own pages.
+const WORDS_OF_BODY = `regexp_replace(regexp_replace(replace(b.body, chr(160), ' '), '</?(?:a|span|strong|em)(?:\\s[^>]*)?>', '', 'g'), '<[^>]+>', ' ', 'g')`;
+let reviewCache = { blogs: null, items: null };
+
+// The blogs that wait for the Admin, and the approved ones that wait for WordPress. Polled by an open phone.
+export async function listBlogsToReview() {
+  const { blogs } = await listBlogs();
+  if (reviewCache.blogs === blogs) return reviewCache.items;
+  const waiting = blogs.filter(blog => ['admin_review', 'wp_draft'].includes(blog.stage));
+  const db = await getDb();
+  const { rows } = waiting.length ? await db.query(`
+    SELECT b.id, sent.by_name AS sent_by, sent.created_at AS sent_at, COALESCE(btrim(sent.message), '') <> '' AS has_note,
+      (SELECT count(*)::int FROM regexp_matches(${WORDS_OF_BODY}, '\\S+', 'g')) AS words,
+      (SELECT count(*)::int FROM regexp_matches(b.body, '${OWN_LINK}', 'g')) AS own_links
+    FROM blogs b LEFT JOIN LATERAL (
+      SELECT u.name AS by_name, n.created_at, n.message FROM notifications n JOIN users u ON u.id = n.created_by_user_id
+      WHERE n.blog_id = b.id AND n.type = 'sent_to_admin' ORDER BY n.id DESC LIMIT 1
+    ) sent ON TRUE
+    WHERE b.id = ANY($1::int[])
+  `, [waiting.map(blog => blog.id)]) : { rows: [] };
+  const more = new Map(rows.map(row => [row.id, row]));
+  const items = waiting.map(blog => ({ ...blog, ...more.get(blog.id) }));
+  reviewCache = { blogs, items };
+  return items;
 }
 
 export async function getBlog(id) {
@@ -112,6 +147,18 @@ export async function listBlogNotes(id) {
   return rows;
 }
 
+// Who sent the blog to the Admin last, when, and with what note, if any: { by_name, created_at, message }. Null when nobody did.
+export async function getHandOver(id) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT n.id, u.name AS by_name, n.created_at, COALESCE(n.message, '') AS message
+    FROM notifications n JOIN users u ON u.id = n.created_by_user_id
+    WHERE n.blog_id = $1 AND n.type = 'sent_to_admin'
+    ORDER BY n.id DESC LIMIT 1
+  `, [id]);
+  return rows[0] || null;
+}
+
 export async function addTopic({ topic, reason, keywords, userId }) {
   const db = await getDb();
   const { rows } = await db.query(`
@@ -151,11 +198,13 @@ export async function freeSlug(slug, id) {
   return free;
 }
 
-// Moves a blog to another stage and tells whoever has it next, both or neither. Returns false when someone else
-// saved or moved it in the meantime. `whenIdle`: also when Content Studio is working on it. `changes`: what else is
-// new in the blog.
-export async function moveBlog(id, { version, from, to, userId, seniorId = null, rejectionReason = '', notification = null, whenIdle = false, changes = {} }) {
+// Moves a blog to another stage and tells whoever has it next, both or neither. Returns 'moved', or why not: 'blog'
+// (someone else saved or moved it in the meantime; with `whenIdle` also when Content Studio is working on it) or 'doc'
+// (with `docPulledIn`: someone changed its Google Doc, and that isn't pulled in yet). `changes`: what else is new in the
+// blog. `event`: what Activity should say about it when nobody is notified (draft_events).
+export async function moveBlog(id, { version, from, to, userId, seniorId = null, rejectionReason = '', notification = null, event = null, whenIdle = false, docPulledIn = false, changes = {} }) {
   return withTransaction(async (client) => {
+    if (docPulledIn && (await client.query('SELECT 1 FROM blog_docs WHERE blog_id = $1 AND drive_hash IS NOT NULL', [id])).rows.length) return 'doc';
     const { rows } = await client.query(`
       UPDATE blogs SET stage = $4, senior_user_id = COALESCE($5::int, senior_user_id), rejection_reason = $6,
         version = version + 1, updated_by_user_id = $7, updated_at = iso_now()
@@ -163,12 +212,13 @@ export async function moveBlog(id, { version, from, to, userId, seniorId = null,
         AND (NOT $8::boolean OR NOT EXISTS (SELECT 1 FROM blog_drafting w WHERE w.blog_id = $1 AND w.busy_until >= iso_now()))
       RETURNING id
     `, [id, version, from, to, seniorId, rejectionReason, userId, whenIdle]);
-    if (!rows.length) return false;
+    if (!rows.length) return 'blog';
     if (Object.keys(changes).length) await saveBlog(id, { version: version + 1, stage: to, changes, userId }, client);
     if (notification) {
       await client.query('INSERT INTO notifications (blog_id, type, message, created_by_user_id, recipient_role) VALUES ($1, $2, $3, $4, $5)',
         [id, notification.type, notification.message, userId, notification.recipientRole]);
     }
-    return true;
+    if (event) await client.query('INSERT INTO draft_events (blog_id, type, user_id) VALUES ($1, $2, $3)', [id, event, userId]);
+    return 'moved';
   });
 }

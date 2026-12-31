@@ -58,6 +58,9 @@ function draftingSteps({ blog, done }) {
   return steps;
 }
 
+// The text that Content Studio wrote, as it was before anyone changed it: { body, faq }. Null when it never got that far.
+export const draftedText = (done) => (done.outline ? { body: bodyOf(done), faq: done.rest?.faq || [] } : null);
+
 async function finishedDraft({ blog, done }) {
   const { slug, ...rest } = done.rest;
   // A blog that's written again keeps its web address.

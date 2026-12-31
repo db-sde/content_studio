@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useToast } from '../context/ToastContext';
+import { getCopyCheck, getFactCheck, getLinkSearch, getOverlapCheck } from '../services/blogsClient';
 import { useActivePolling } from '../utils/useActivePolling';
 
 // Only while a check is running, which takes a minute or two.
@@ -32,4 +33,15 @@ export function useCheck(first, { start, ask, onCost }) {
     }
   };
   return { check, setCheck, running: starting || !!check?.running, again };
+}
+
+// All four of a blog in review, only to look at. One that was still running when the blog was opened goes on, and shows up
+// by itself.
+export function useChecks(blog, onCost) {
+  return {
+    facts: useCheck(blog.factCheck, { ask: () => getFactCheck(blog.id), onCost }).check,
+    links: useCheck(blog.links, { ask: () => getLinkSearch(blog.id), onCost }).check,
+    overlap: useCheck(blog.overlap, { ask: () => getOverlapCheck(blog.id), onCost }).check,
+    copies: useCheck(blog.copies, { ask: () => getCopyCheck(blog.id), onCost }).check
+  };
 }

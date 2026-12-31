@@ -1,12 +1,14 @@
-// The Admin's phone screens (src/phone): pages waiting for them, one page to read, what publishing it
+// The Admin's phone screens (src/phone): pages and blogs waiting for them, one page to read, what publishing it
 // would do, and the team's activity. Reading only - approving, sending back and publishing go through
-// the same routes as on the desktop (routes/drafts.js), so the same rules hold.
+// the same routes as on the desktop (routes/drafts.js, routes/blogs.js), so the same rules hold. One blog is read
+// there, too.
 import { Router } from 'express';
 import { asyncRoute } from '../middleware/errorHandler.js';
 import { requireRole } from '../middleware/auth.js';
 import { assertWordpressConfigured } from '../config.js';
 import { getDraftById } from '../repositories/draftsRepo.js';
 import { getEffectiveSchemas, getPublishSchemas } from '../repositories/fieldSettingsRepo.js';
+import { listBlogsToReview } from '../repositories/blogsRepo.js';
 import { listReviewQueue, getReviewContext, listTeamActivity } from '../repositories/reviewRepo.js';
 import { queueItem, buildReviewPage, changeLabels, activityItem } from '../utils/reviewPage.js';
 import { checkBeforePublish, wordpressSite } from '../integrations/wordpressClient.js';
@@ -34,6 +36,10 @@ reviewRouter.get('/queue', asyncRoute(async (req, res) => {
     return rows.map(row => queueItem(row, schemas[row.page_type]));
   });
   res.json({ items });
+}));
+
+reviewRouter.get('/blogs', asyncRoute(async (req, res) => {
+  res.json({ items: await listBlogsToReview() });
 }));
 
 reviewRouter.get('/activity', asyncRoute(async (req, res) => {

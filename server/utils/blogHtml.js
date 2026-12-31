@@ -16,3 +16,7 @@ export function cleanBlogHtml(html) {
     allowProtocolRelative: false
   }).trim();
 }
+
+const ENTITIES = { '&nbsp;': ' ', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': '\'', '&amp;': '&' };
+// A piece of it without tags, as it reads.
+export const decoded = (html) => html.replace(/&(?:nbsp|lt|gt|quot|#39|amp);/g, e => ENTITIES[e]);

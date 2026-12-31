@@ -22,7 +22,7 @@ function RowValue({ value, title = false }) {
   return title ? <p className="ph-strong ph-break">{value}</p> : <RichText text={value} />;
 }
 
-function Questions({ rows }) {
+export function Questions({ rows }) {
   return rows.map((row, i) => (
     <details key={i} className="ph-question">
       <summary>{row.question || 'No question written'}</summary>

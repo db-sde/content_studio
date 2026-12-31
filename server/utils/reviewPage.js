@@ -116,7 +116,7 @@ export function changeLabels(changes, pageType, publishSchema) {
   return [...new Set(changes.map(key => labels.get(key) || humanizeFieldKey(key)))];
 }
 
-// One line of Activity. `row`: see listTeamActivity. direction: 'sent' (by this user), 'received' (to
+// One line of Activity, about a page (`draftId`) or a blog (`blogId`). `row`: see listTeamActivity. direction: 'sent' (by this user), 'received' (to
 // them, or to their role) or 'other' (between other people).
 export function activityItem(row, user) {
   const mine = row.by_user_id === user.id;
@@ -124,12 +124,13 @@ export function activityItem(row, user) {
   return {
     id: row.id,
     draftId: row.draft_id,
+    blogId: row.blog_id,
     type: row.type,
-    title: pageTitle(row.page_type, row),
+    title: row.blog_id ? row.blog_name : pageTitle(row.page_type, row),
     note: String(row.message || '').trim() || null,
     at: row.created_at,
     by: row.by_name,
-    byParser: !!row.by_parser,
+    byParser: !!row.by_parser && !row.blog_id, // it imports pages only
     to: row.to_name || null,
     toRole: row.to_role || null,
     toMe,

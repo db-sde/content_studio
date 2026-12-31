@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { ChevronLeft, CircleAlert, House, Activity as ActivityIcon, LoaderCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronLeft, CircleAlert, House, Activity as ActivityIcon, LoaderCircle, PenLine } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { avatarColour, initials, pageTypeOf } from './phoneLogic.js';
 import { go, goBack } from './usePhoneRoute.js';
@@ -33,10 +33,11 @@ export function PhoneLink({ to, replace = false, className, children }) {
   return <a href={`#${to}`} onClick={onClick} className={className}>{children}</a>;
 }
 
-export function TopBar({ title, children }) {
+// `back`: where the arrow goes when the screen was opened from a link.
+export function TopBar({ title, back, children }) {
   return (
     <header className="ph-topbar">
-      <button type="button" className="ph-icon-button" aria-label="Back" onClick={() => goBack()}><ChevronLeft size={22} /></button>
+      <button type="button" className="ph-icon-button" aria-label="Back" onClick={() => goBack(back)}><ChevronLeft size={22} /></button>
       <h1 className="ph-topbar-title">{title}</h1>
       {children}
     </header>
@@ -58,6 +59,7 @@ export function Tabs({ label, options, value, onChange }) {
 
 const NAV = [
   { to: '/pages', name: 'queue', label: 'Pages', Icon: House },
+  { to: '/blogs', name: 'blogs', label: 'Blogs', Icon: PenLine },
   { to: '/activity', name: 'activity', label: 'Activity', Icon: ActivityIcon }
 ];
 export function BottomNav({ current }) {
@@ -111,5 +113,31 @@ export function Sheet({ label, onClose, children }) {
         {children}
       </div>
     </dialog>
+  );
+}
+
+// Asks once more before something happens. `about`: which page or blog. `onConfirm` may fail: the reason is shown.
+export function AskSheet({ title, about, confirmLabel, onConfirm, onClose, children }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState(null);
+  const confirm = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onConfirm();
+    } catch (e) {
+      setProblem(e);
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet label={title} onClose={() => { if (!busy) onClose(); }}>
+      <h2 className="ph-sheet-title">{title}</h2>
+      <p className="ph-text ph-muted">{about}</p>
+      {children}
+      {problem && <Problem error={problem} />}
+      <button type="button" className="ph-button ph-orange ph-wide ph-gap-top" disabled={busy} onClick={confirm}>{busy ? 'One moment…' : confirmLabel}</button>
+      <button type="button" className="ph-button ph-plain ph-wide" disabled={busy} onClick={onClose}>Cancel</button>
+    </Sheet>
   );
 }

@@ -5,23 +5,28 @@ import { rateLimit } from '../middleware/rateLimit.js';
 import { config } from '../config.js';
 import { requireAiBudget } from '../ai/budget.js';
 import { copyscapeStatus, startCopyCheck } from '../ai/blogCopies.js';
-import { startFactCheck } from '../ai/blogFactCheck.js';
+import { linesOf, startFactCheck } from '../ai/blogFactCheck.js';
 import { startLinkSearch } from '../ai/blogLinks.js';
 import { startOverlapCheck } from '../ai/blogOverlap.js';
 import { rewriteSection, textOf } from '../ai/blogSection.js';
+import { expectedCostInr, startFindingRules } from '../ai/blogStyleRules.js';
 import { computeCostUsdForUsage, usdToInr } from '../ai/pricing.js';
+import { clearStyleCache } from '../ai/styleEngine.js';
 import { getGenerationUsageForDraft } from '../repositories/generationLogsRepo.js';
 import { getCheck } from '../repositories/blogChecksRepo.js';
 import { getBlogSettings, saveBlogSettings } from '../repositories/blogSettingsRepo.js';
-import { getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
-import { BLOG_FIELDS, addTopic, blogLogId, getBlog, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
+import { checkOwnPages, getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
+import { BLOG_FIELDS, addTopic, blogLogId, getBlog, getHandOver, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
 import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
 import { getDrafting, getFinishedSteps, getTextBefore, sendBackToDrafting, tryDraftingAgain } from '../repositories/blogDraftingRepo.js';
+import { countStyleEdits, listStyleExamples, setExampleLeftOut } from '../repositories/blogStyleRepo.js';
+import { dropProposal, getLastTurnedOn, getProposal, getStyleInUse, takeBackTurnedOn, turnOnProposal } from '../repositories/blogStyleRulesRepo.js';
 import { briefOf } from '../blogDrafting/google.js';
 import { draftSoFar } from '../blogDrafting/steps.js';
+import { collectStyleEdits } from '../blogStyle/collect.js';
 import { copyscapeConfigured } from '../integrations/copyscape.js';
 import { protectAgain, sentHashOf } from '../blogDocs/content.js';
-import { BLOG_ACTIONS, COPYSCAPE_RULES, KEYWORD_ROLES, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
+import { BLOG_ACTIONS, COPYSCAPE_RULES, KEYWORD_ROLES, isOwnPage, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
 
 // Automated blogs (src/blogs): the board, one blog, saving it and moving it along. Everyone may see the board; only
@@ -133,24 +138,19 @@ const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'o
 const costOf = async (id) => usdToInr(computeCostUsdForUsage(await getGenerationUsageForDraft(blogLogId(id))));
 
 async function blogWithNotes(id) {
-  const [blog, notes, costInr, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape] = await Promise.all([
-    loadBlog(String(id)), listBlogNotes(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
+  const [blog, notes, sent, costInr, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape] = await Promise.all([
+    loadBlog(String(id)), listBlogNotes(id), getHandOver(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
     getCheck(id, 'copies'), copyscapeStatus()
   ]);
-  return { ...blog, autoDrafts: config.blogs.drafting, notes, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
+  const ownLinks = await checkOwnPages(linesOf({ body: blog.body, faq: [] }).flatMap(line => line.links.map(link => link.href)).filter(isOwnPage));
+  return { ...blog, autoDrafts: config.blogs.drafting, notes, sent, ownLinks, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
 }
 
+const docNotPulledIn = () => fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
 const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
 
-// The start of this month in India, as the database writes times.
-function startOfMonth(now = new Date()) {
-  const inIndia = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-  const start = Date.UTC(inIndia.getUTCFullYear(), inIndia.getUTCMonth(), 1) - 5.5 * 60 * 60 * 1000;
-  return new Date(start).toISOString().replace(/\.\d{3}Z$/, 'Z');
-}
-
 blogsRouter.get('/', asyncRoute(async (req, res) => {
-  const { blogs, usage } = await listBlogs(startOfMonth());
+  const { blogs, usage } = await listBlogs();
   const costInr = (rows) => usdToInr(computeCostUsdForUsage(rows));
   res.json({
     blogs: blogs.map(blog => ({ ...blog, autoDrafts: config.blogs.drafting, costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
@@ -185,6 +185,51 @@ blogsRouter.put('/settings', requireRole('admin'), asyncRoute(async (req, res) =
   if (!Number.isInteger(limit) || limit < 1 || limit > 99) throw fail(400, 'The limit has to be a whole number from 1 to 99.');
   await saveBlogSettings({ rule, limit, userId: req.currentUser.id });
   res.json({ settings: await settingsPage() });
+}));
+
+// The Style learning tab, for the Admin: the examples of how people changed the wording of Content Studio's drafts, the style
+// that's in use, the one that's proposed, and what finding the rules would cost.
+const stylePage = async () => {
+  const [examples, counts, inUse, proposal, lastTurnedOn] = await Promise.all([listStyleExamples(), countStyleEdits(), getStyleInUse(), getProposal(), getLastTurnedOn()]);
+  return { examples, counts, inUse, proposal, lastTurnedOn, priceInr: expectedCostInr(examples.filter(e => !e.leftOut)), autoDrafts: config.blogs.drafting };
+};
+blogsRouter.get('/style', requireRole('admin'), asyncRoute(async (req, res) => {
+  res.json({ style: await stylePage() });
+}));
+// Leaves an example out, or takes that back.
+blogsRouter.put('/style/examples/:id', requireRole('admin'), asyncRoute(async (req, res) => {
+  const { leftOut } = req.body || {};
+  if (typeof leftOut !== 'boolean') throw fail(400, 'leftOut must be true or false');
+  const found = /^\d{1,9}$/.test(req.params.id) && await setExampleLeftOut(Number(req.params.id), leftOut);
+  if (!found) throw fail(404, 'This example isn\'t here any more: its blog was sent to you again.');
+  res.json({ style: await stylePage() });
+}));
+// "Find the rules": has Claude look for them in the examples. It goes on after this has answered, and the tab asks how it went,
+// every few seconds.
+blogsRouter.post(
+  '/style/rules',
+  requireRole('admin'),
+  whenDraftingIsOn,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 5, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    if (!(await countStyleEdits()).examples) throw fail(409, 'There are no examples to learn from.');
+    await startFindingRules(req.currentUser.id);
+    res.status(202).json({ proposal: await getProposal() });
+  })
+);
+blogsRouter.get('/style/proposal', requireRole('admin'), asyncRoute(async (req, res) => {
+  res.json({ proposal: await getProposal() });
+}));
+// What the Admin decides about a proposal: to turn it on, to keep the version in use, or later to go back to the rules before it.
+const STYLE_DECISIONS = { turn_on: turnOnProposal, keep: dropProposal, take_back: takeBackTurnedOn };
+blogsRouter.post('/style/proposals/:id', requireRole('admin'), asyncRoute(async (req, res) => {
+  const { decision } = req.body || {};
+  if (!Object.hasOwn(STYLE_DECISIONS, decision)) throw fail(400, `The decision is one of: ${Object.keys(STYLE_DECISIONS).join(', ')}`);
+  const done = /^\d{1,9}$/.test(req.params.id) && await STYLE_DECISIONS[decision](Number(req.params.id));
+  if (!done) throw fail(409, 'This changed in the meantime. Open Style learning again to see how it stands.');
+  clearStyleCache();
+  res.json({ style: await stylePage() });
 }));
 
 blogsRouter.get('/:id', editorsOnly, asyncRoute(async (req, res) => {
@@ -395,7 +440,8 @@ blogsRouter.post('/:id/pull', editorsOnly, asyncRoute(async (req, res) => {
   res.json({ blog: await blogWithNotes(blog.id) });
 }));
 
-// Who hears about a hand-off, as for pages (STATUS_ACTIONS in routes/drafts.js).
+// Who hears about a hand-off, as for pages (STATUS_ACTIONS in routes/drafts.js). Nobody has to do anything about an approval:
+// that only shows in Activity on the Admin's phone.
 const TOLD = {
   send_to_admin: { type: 'sent_to_admin', recipientRole: 'admin' },
   send_back: { type: 'reverted_to_senior', recipientRole: 'senior' }
@@ -421,7 +467,7 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
 
   if (action === 'redraft') {
     const sent = await sendBackToDrafting(blog.id, { version: blog.version, note: message, by: req.currentUser.name, userId: req.currentUser.id });
-    if (sent === 'doc') throw fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
+    if (sent === 'doc') throw docNotPulledIn();
     if (sent === 'blog') throw changedElsewhere(await loadBlog(req.params.id));
     res.json({ blog: await blogWithNotes(blog.id) });
     return;
@@ -435,12 +481,16 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
     from: blog.stage,
     to: spec.to,
     whenIdle: !!spec.whenStopped,
+    docPulledIn: !!spec.docPulledIn,
     changes: action === 'take_over' ? draftSoFar({ blog, done: await getFinishedSteps(blog.id) }) : {},
     userId: req.currentUser.id,
     seniorId: takesIt ? req.currentUser.id : null,
     rejectionReason: action === 'reject_topic' ? message : '',
-    notification: TOLD[action] ? { ...TOLD[action], message: message || null } : null
+    notification: TOLD[action] ? { ...TOLD[action], message: message || null } : null,
+    event: action === 'approve' ? 'approved' : null
   });
-  if (!moved) throw changedElsewhere(await loadBlog(req.params.id));
+  if (moved === 'doc') throw docNotPulledIn();
+  if (moved === 'blog') throw changedElsewhere(await loadBlog(req.params.id));
+  if (action === 'send_to_admin') await collectStyleEdits(blog, req.currentUser.id);
   res.json({ blog: await blogWithNotes(blog.id) });
 }));

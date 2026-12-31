@@ -84,23 +84,24 @@ export async function getReviewContext(draftId) {
 const ACTIVITY_LIMIT = 150;
 const pageField = (key) => `(drafts.form_data_json::json)->>'${key}' AS ${key}`;
 
-// Everything that moved a page lately, whoever did it: hand-offs with their notes, approvals and
+// Everything that moved a page or a blog lately, whoever did it: hand-offs with their notes, approvals and
 // publishes, newest first. (The Activity panel on the desktop shows a person only their own - see
 // listActivityForUser.) Notes are cut at 600 characters: the parser's can run to pages.
 export async function listTeamActivity() {
   const db = await getDb();
   const { rows } = await db.query(`
     SELECT moves.*, actor.name AS by_name, actor.email = $1 AS by_parser, target.name AS to_name,
-           drafts.page_type, ${['university_name', 'program_name', 'spec_name', 'seo_title'].map(pageField).join(', ')}
+           COALESCE(NULLIF(blogs.title, ''), blogs.topic) AS blog_name, drafts.page_type, ${['university_name', 'program_name', 'spec_name', 'seo_title'].map(pageField).join(', ')}
     FROM (
-      (SELECT 'n' || id AS id, id AS seq, draft_id, type, left(message, 600) AS message, created_at,
+      (SELECT 'n' || id AS id, id AS seq, draft_id, blog_id, type, left(message, 600) AS message, created_at,
               created_by_user_id AS by_user_id, recipient_role AS to_role, recipient_user_id AS to_user_id, NULL::text AS url
-       FROM notifications WHERE draft_id IS NOT NULL ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
+       FROM notifications ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
       UNION ALL
-      (SELECT 'e' || id, id, draft_id, type, NULL::text, created_at, user_id, NULL::text, NULL::integer, url
+      (SELECT 'e' || id, id, draft_id, blog_id, type, NULL::text, created_at, user_id, NULL::text, NULL::integer, url
        FROM draft_events ORDER BY id DESC LIMIT ${ACTIVITY_LIMIT})
     ) moves
-    JOIN drafts ON drafts.id = moves.draft_id
+    LEFT JOIN drafts ON drafts.id = moves.draft_id
+    LEFT JOIN blogs ON blogs.id = moves.blog_id
     JOIN users actor ON actor.id = moves.by_user_id
     LEFT JOIN users target ON target.id = moves.to_user_id
     ORDER BY moves.created_at DESC, moves.seq DESC

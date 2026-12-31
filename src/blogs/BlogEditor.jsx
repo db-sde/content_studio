@@ -6,6 +6,7 @@ import { useToast } from '../context/ToastContext';
 import { getBlogDoc, getCopyCheck, getDriveVersion, getFactCheck, getLinkSearch, getOverlapCheck, rewriteSection, setLinkDropped, startCopyCheck, startFactCheck, startLinkSearch, startOverlapCheck } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
+import { ArticleTop, Faq } from './Article';
 import { UNLOCK, blogExtensions, bodyOf, contentOf } from './blogExtensions';
 import { describeText, missingKeywords } from './blogText';
 import { BriefDialog } from './Brief';
@@ -54,16 +55,11 @@ function Outline({ editor, described, toDecide }) {
   );
 }
 
-// The FAQ as readers see it, below the text.
-const Faq = ({ faq }) => faq.length > 0 && (
-  <section className="blog-text px-6 sm:px-11 pb-10">
-    <h2>Frequently asked questions</h2>
-    {faq.map((q, i) => <div key={i}><h3>{q.question}</h3><p className="whitespace-pre-line">{q.answer}</p></div>)}
-  </section>
-);
+const READ_ONLY = { admin_review: 'The Admin has this blog now. You can read it.', wp_draft: 'The Admin approved this blog. You can read it.' };
 
-// A written blog: its text with everything about it, and handing it on.
-export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
+// A written blog: its text with everything about it, and handing it on. `onReview`: for the Admin, back to their review of
+// it (ReviewPage.jsx), once everything is saved.
+export function BlogEditor({ blog, role, onBack, onMoved, onReload, onReview }) {
   const [fields, setFields] = useState(() => ({
     title: blog.title, keywords: blog.keywords, angle: blog.angle, faq: blog.faq, slug: blog.slug,
     seo_title: blog.seo_title, meta_description: blog.meta_description, summary: blog.summary
@@ -178,6 +174,15 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
     }
   };
 
+  const toReview = async () => {
+    try {
+      await saver.save();
+      await onReview();
+    } catch (e) {
+      toast.error(e.message);
+    }
+  };
+
   // Selected, so that it can be changed, linked to a source or taken out right away.
   const showInText = ({ from, to }) => {
     editor.chain().focus(undefined, { scrollIntoView: false }).setTextSelection({ from, to }).run();
@@ -206,7 +211,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
             className="w-full field-sizing-content resize-none mt-1 -mx-2 px-2 py-1 rounded-lg text-2xl font-bold text-navy placeholder:text-muted/50 border border-transparent enabled:hover:border-border focus:outline-none focus:border-navy"
           />
           <p className="text-xs text-muted mt-1 flex flex-wrap gap-x-2">
-            {mayEdit ? <SaveStatus state={state} onSave={save} /> : <span>{blog.stage === 'admin_review' ? 'The Admin has this blog now. You can read it.' : 'You can read this blog.'}</span>}
+            {mayEdit ? <SaveStatus state={state} onSave={save} /> : <span>{READ_ONLY[blog.stage] || 'You can read this blog.'}</span>}
             <span>· Last changed by {savedAt ? 'you' : blog.updated_by_name}, {timeAgo(savedAt || blog.updated_at)}</span>
             <DocStatus doc={doc} version={saver.version()} />
             <SheetProblem doc={doc} />
@@ -220,7 +225,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
           <button type="button" className={secondaryButton} aria-pressed={previewing} onClick={() => setPreviewing(!previewing)}>{previewing ? 'Back to editing' : 'Preview'}</button>
           {!disabled && <button type="button" className={secondaryButton} disabled={state.status === 'saved' || state.status === 'saving'} onClick={save}>Save</button>}
           {mayDo('send_to_admin', role, blog.stage) && <button type="button" className={primaryButton} disabled={disabled} onClick={sendOn}>Send to Admin review</button>}
-          {mayDo('send_back', role, blog.stage) && <button type="button" className={primaryButton} disabled={disabled} onClick={() => setDialog('send_back')}>Send back to Senior</button>}
+          {onReview && <button type="button" className={primaryButton} disabled={state.status === 'saving'} onClick={toReview}>Back to your review</button>}
         </div>
       </div>
       <StageBar stage={blog.stage} />
@@ -232,19 +237,12 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
       )}
       {doc?.changed && <DocChanged changed={doc.changed} onCompare={() => setDialog('drive_version')} onPull={mayEdit && state.status !== 'conflict' ? pullOrCompare : null} />}
       <Notes notes={blog.notes} />
-      {blog.stage === 'admin_review' && role === 'admin' && <p className="mb-5 text-xs text-muted">Approving a blog and sending it to WordPress come in a later step.</p>}
 
       <div className={previewing ? 'max-w-3xl mx-auto' : 'grid lg:grid-cols-[200px_minmax(0,1fr)] xl:grid-cols-[200px_minmax(0,1fr)_380px] gap-6 items-start'}>
         {!previewing && <Outline editor={editor} described={described} toDecide={toDecide} />}
         <div className={`${card} min-w-0 ${previewing ? 'blog-preview' : ''}`}>
           {showTools && <EditorToolbar editor={editor} keywords={fields.keywords} onRewrite={askForNewText} />}
-          {previewing && (
-            <div className="px-6 sm:px-11 pt-8">
-              <h1 className="text-3xl font-bold text-navy">{fields.title || blog.topic}</h1>
-              <p className="text-xs text-muted mt-2">{readingTimeOf(described.text)}</p>
-              {fields.summary && <p className="mt-4 text-sm text-muted whitespace-pre-line">{fields.summary}</p>}
-            </div>
-          )}
+          {previewing && <ArticleTop title={fields.title || blog.topic} summary={fields.summary} readingTime={readingTimeOf(described.text)} updatedAt={savedAt || blog.updated_at} />}
           <EditorContent editor={editor} />
           {showTools && <CursorBar editor={editor} blocked={blocked} onUnblock={() => setBlocked(null)} />}
           {previewing && <Faq faq={fields.faq} />}
@@ -287,12 +285,6 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload }) {
       {dialog === 'send_to_admin' && (
         <NoteDialog
           title="Send to Admin review?" hint={`${toLookAt ? `The fact check has ${toLookAt} ${toLookAt === 1 ? 'thing' : 'things'} to look at. ` : ''}${toDecide ? `${toDecide} suggested ${toDecide === 1 ? 'link isn\'t' : 'links aren\'t'} decided yet, so ${toDecide === 1 ? 'it isn\'t' : 'they aren\'t'} in the text. ` : ''}${partsToLookAt ? `${partsToLookAt} ${partsToLookAt === 1 ? 'part repeats' : 'parts repeat'} text we already have. ` : ''}${copied?.look ? `${copied.percent}% of the text is on other websites, too. ` : ''}The Admin gets a notification. ${role === 'admin' ? 'You can still change the blog there.' : 'You can read the blog, but not change it, until it comes back.'}`} noteLabel="Note for the Admin" confirmLabel="Send"
-          onConfirm={async note => onMoved(await move(dialog, note), dialog)} onClose={() => setDialog(null)}
-        />
-      )}
-      {dialog === 'send_back' && (
-        <NoteDialog
-          title="Send back to the Senior?" hint="The Senior gets a notification with your note." noteLabel="What should change?" required confirmLabel="Send back"
           onConfirm={async note => onMoved(await move(dialog, note), dialog)} onClose={() => setDialog(null)}
         />
       )}
