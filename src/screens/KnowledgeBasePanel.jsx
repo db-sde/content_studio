@@ -30,10 +30,11 @@ const STATUS = {
   matches: ['Matches source', 'bg-green-soft text-green-success']
 };
 
-function OpenPage({ page, onOpenDraft }) {
+function OpenPage({ page, onOpenDraft, onOpenBlog }) {
   if (page.driveFileId) {
     return <a className={link} href={`https://docs.google.com/document/d/${encodeURIComponent(page.driveFileId)}/edit`} target="_blank" rel="noreferrer">Open doc</a>;
   }
+  if (page.blogId) return <button type="button" className={link} onClick={() => onOpenBlog(page.blogId)}>Open blog</button>;
   return <button type="button" className={link} onClick={() => onOpenDraft(page.draftId)}>Open page</button>;
 }
 
@@ -215,7 +216,7 @@ function Problem({ title, reason, children }) {
   );
 }
 
-function Problems({ problems, lockedFolders, leftOut, onOpenDraft }) {
+function Problems({ problems, lockedFolders, leftOut, onOpenDraft, onOpenBlog }) {
   const total = problems.total + lockedFolders.length + leftOut.length;
   const notShown = problems.total - problems.pages.length;
   return (
@@ -230,7 +231,7 @@ function Problems({ problems, lockedFolders, leftOut, onOpenDraft }) {
             <a className={link} href={`https://drive.google.com/drive/folders/${encodeURIComponent(folder.id)}`} target="_blank" rel="noreferrer">Open folder</a>
           </Problem>
         ))}
-        {problems.pages.map(page => <Problem key={page.id} title={page.title} reason={page.reason}><OpenPage page={page} onOpenDraft={onOpenDraft} /></Problem>)}
+        {problems.pages.map(page => <Problem key={page.id} title={page.title} reason={page.reason}><OpenPage page={page} onOpenDraft={onOpenDraft} onOpenBlog={onOpenBlog} /></Problem>)}
         {leftOut.map((row, i) => <Problem key={i} title={row.title || 'A row with no name'} reason={row.reason} />)}
       </ul>
       {notShown > 0 && <p className="pt-3 border-t border-border text-xs text-muted">And {count(notShown)} more.</p>}
@@ -238,7 +239,7 @@ function Problems({ problems, lockedFolders, leftOut, onOpenDraft }) {
   );
 }
 
-export const KnowledgeBasePanel = ({ onOpenDraft }) => {
+export const KnowledgeBasePanel = ({ onOpenDraft, onOpenBlog }) => {
   const [kb, setKb] = useState(null);
   const [error, setError] = useState('');
 
@@ -316,12 +317,12 @@ export const KnowledgeBasePanel = ({ onOpenDraft }) => {
               <Facts totals={kb.facts} onChanged={refresh} onOpenDraft={onOpenDraft} />
             </div>
             <div className="space-y-6 min-w-0">
-              <Problems problems={kb.problems} lockedFolders={kb.lockedFolders} leftOut={kb.leftOut} onOpenDraft={onOpenDraft} />
+              <Problems problems={kb.problems} lockedFolders={kb.lockedFolders} leftOut={kb.leftOut} onOpenDraft={onOpenDraft} onOpenBlog={onOpenBlog} />
               <section className={`${card} p-5`}>
                 <h2 className="text-sm font-bold text-navy mb-2">How it stays up to date</h2>
                 <p className="text-xs text-muted leading-relaxed">
                   Content Studio reads the docs in your content sheet and Drive folders. When a doc changes, only that doc is read again, usually within 15 minutes.
-                  Pages that have no doc, like most University pages, are taken from Content Studio once they&apos;re approved. A page you publish is added too, usually within 15 minutes.
+                  Pages that have no doc, like most University pages, are taken from Content Studio once they&apos;re approved. A page or blog you publish is added too, usually within 15 minutes.
                 </p>
               </section>
             </div>

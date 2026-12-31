@@ -1,21 +1,11 @@
 import { useState } from 'react';
-import { Check, CircleAlert, Globe, TriangleAlert } from 'lucide-react';
+import { Globe, TriangleAlert } from 'lucide-react';
 import { publishToWordPress } from '../services/draftsClient.js';
 import { getPublishCheck, getReviewPage } from '../services/reviewClient.js';
-import { Badge, Loading, PhoneLink, Problem, TopBar, TypeBadge } from './parts.jsx';
+import { Badge, Line, Loading, PhoneLink, Problem, TopBar, TypeBadge } from './parts.jsx';
 import { clockTime, dayLabel, firstName, publishPlan, safeUrl, shownUrl, wentLive } from './phoneLogic.js';
 import { useLoad } from './useLoad.js';
 import { go } from './usePhoneRoute.js';
-
-function Line({ tone = 'g', title, detail }) {
-  const Icon = tone === 'g' ? Check : tone === 'a' ? TriangleAlert : CircleAlert;
-  return (
-    <li>
-      <span className={`ph-round ph-round-small ph-${tone}`}><Icon size={15} aria-hidden="true" /></span>
-      <div className="ph-grow"><p className="ph-strong">{title}</p>{detail && <p className="ph-small ph-muted">{detail}</p>}</div>
-    </li>
-  );
-}
 
 function Address({ check }) {
   const href = safeUrl(check.url);

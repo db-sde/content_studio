@@ -1,6 +1,6 @@
 // The rules behind the Admin's phone screens, apart from the components so they can be tested
-// without a browser (tests/reviewOnPhone.test.js, tests/blogReview.test.js).
-import { copiesLine, factsLine, repeatsLine } from '../blogs/boardRules.js';
+// without a browser (tests/reviewOnPhone.test.js, tests/blogReview.test.js, tests/blogWordpress.test.js).
+import { copiesLine, factsLine, repeatsLine, wordpressLine } from '../blogs/boardRules.js';
 import { BLOG_STAGES } from '../config/blogs.js';
 
 // Asked once, when the app loads: a desktop window dragged narrow later must not swap the editor away
@@ -12,7 +12,8 @@ export function parseRoute(hash) {
   const path = String(hash || '').replace(/^#/, '');
   if (path === '/activity') return { name: 'activity' };
   if (path === '/blogs') return { name: 'blogs' };
-  const blog = /^\/blogs\/(\d{1,9})(?:\/(send-back|approve|take-back))?$/.exec(path);
+  const blog = /^\/blogs\/(\d{1,9})(?:\/(send-back|approve|take-back|publish))?$/.exec(path);
+  if (blog?.[2] === 'publish') return { name: 'blog-publish', id: Number(blog[1]) };
   if (blog) return { name: 'blog', id: Number(blog[1]), sheet: blog[2] || null };
   const m = /^\/(pages|publish|published)\/(draft_\d+)(\/send-back)?$/.exec(path);
   if (!m || (m[3] && m[1] !== 'pages')) return { name: 'queue' };
@@ -113,14 +114,15 @@ export function sendBackTargets({ reviewer, writer }) {
 // Where a blog is, for the Admin: the badge at the top, and the line at the bottom of its screen.
 const BLOG_STATUS = {
   admin_review: { label: 'Your review', tone: 'b', note: 'Approving asks once more. Nothing goes live by it.' },
-  wp_draft: { label: 'Approved', tone: 'g', note: 'It waits for WordPress. Nothing is live yet.' },
+  wp_draft: { label: 'Approved', tone: 'g', note: 'Nothing is live yet.' }, // wordpressLine says more
   senior_review: { label: 'With the Senior', tone: 'n', note: 'This blog is with the Senior now. It comes back here when they send it to you.' },
   published: { label: 'Published', tone: 'g', note: 'This blog is published.' }
 };
 export const blogStatus = (stage) => BLOG_STATUS[stage]
   || { label: BLOG_STAGES[stage].label, tone: 'n', note: 'This blog is being written. It comes back here when the Senior sends it to you.' };
 
-// What the list says about a blog's checks: [{ text, tone }]. Green only for what was checked, for the text as it is now.
+// What the list says about the checks of a blog that waits for the Admin: [{ text, tone }]. Green only for what was checked,
+// for the text as it is now.
 export function blogBadges(blog) {
   const facts = factsLine(blog);
   const copies = copiesLine(blog);
@@ -133,6 +135,61 @@ export function blogBadges(blog) {
     repeats && badge(repeats, true),
     blog.own_links ? badge(`${blog.own_links} ${blog.own_links === 1 ? 'link' : 'links'}`) : badge('No links to our pages', true)
   ].filter(Boolean);
+}
+
+const amount = (n, one, more) => `${n} ${n === 1 ? one : more}`;
+const imagesText = ({ mainImage, images }) => (images ? `${amount(images, 'image', 'images')}${mainImage ? ' added' : ', none is featured'}` : 'No images yet');
+const categoriesText = ({ categories: { length } }) => (length > 1 ? `${length} categories` : 'Category');
+
+// An approved blog in the list of WordPress drafts: { to, badge, lines, text }. `lines`: what its draft has and what it still
+// needs, [{ done, text }]. `text`: how it stands, when that's something else.
+export function draftCard(blog) {
+  const { short, text, turn, look, ready } = wordpressLine(blog);
+  const { there, details } = blog.post || {};
+  const to = `/blogs/${blog.id}${there ? '/publish' : ''}`;
+  const badge = (tone) => ({ text: short, tone });
+  if (look || !turn) return { to, badge: badge(look ? 'r' : 'n'), lines: [], text };
+  const { mainImage, categories, tags } = details;
+  const inTags = categories.length
+    ? `${categoriesText(details)}${tags.length ? ` and ${amount(tags.length, 'tag', 'tags')} set` : ' set, no tags yet'}`
+    : tags.length ? `${amount(tags.length, 'tag', 'tags')} set, no category yet` : 'Category and tags not set';
+  return {
+    to, badge: badge(ready ? 'g' : 'a'), text: '',
+    lines: [{ done: mainImage, text: imagesText(details) }, { done: categories.length > 0 && tags.length > 0, text: inTags }]
+  };
+}
+
+// The same before it's published, one thing at a time: [{ done, title, detail }].
+export function draftParts(details) {
+  const { mainImage, images, categories, tags } = details;
+  return [
+    { done: mainImage, title: imagesText(details), detail: mainImage ? 'With a featured image' : images ? 'One of them still has to be set as the featured image in WordPress' : 'The writer adds them in WordPress' },
+    { done: categories.length > 0, title: categories.length ? `${categoriesText(details)} set` : 'No category yet', detail: categories.join(', ') || 'You set it in WordPress' },
+    { done: tags.length > 0, title: tags.length ? `${amount(tags.length, 'tag', 'tags')} set` : 'No tags yet', detail: tags.join(', ') || 'You set them in WordPress' }
+  ];
+}
+
+// The WordPress drafts as the list shows them: what can be published first, then what something is wrong with.
+export function sortDrafts(blogs) {
+  const place = (blog) => { const { ready, look } = wordpressLine(blog); return ready ? 0 : look ? 1 : 2; };
+  return [...blogs].sort((a, b) => place(a) - place(b));
+}
+
+// The line under "Blogs".
+export function blogsLine(blogs, tab) {
+  const at = blogs.filter(blog => blog.stage === tab);
+  if (tab === 'admin_review') return at.length ? `${at.length} to review` : 'Nothing waiting on you';
+  const ready = at.filter(blog => wordpressLine(blog).ready).length;
+  return `${amount(at.length, 'WordPress draft', 'WordPress drafts')}${ready ? ` · ${ready} ready to publish` : ''}`;
+}
+
+// The blog to go on with after `id`: the first one to review, or else to publish. Null when there is none.
+export function nextBlog(blogs, id) {
+  const others = blogs.filter(blog => blog.id !== id);
+  const review = others.find(blog => blog.stage === 'admin_review');
+  if (review) return { blog: review, to: `/blogs/${review.id}`, label: 'Review the next blog' };
+  const publish = others.find(blog => wordpressLine(blog)?.ready);
+  return publish ? { blog: publish, to: `/blogs/${publish.id}/publish`, label: 'Publish the next blog' } : null;
 }
 
 // --- Publishing ----------------------------------------------------------------------------------

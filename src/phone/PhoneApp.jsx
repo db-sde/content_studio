@@ -3,6 +3,7 @@ import './phone.css';
 import { getBlogsToReview, getReviewQueue } from '../services/reviewClient.js';
 import { LIST_POLL_INTERVAL_MS, useActivePolling } from '../utils/useActivePolling.js';
 import ActivityScreen from './ActivityScreen.jsx';
+import BlogPublishScreen from './BlogPublishScreen.jsx';
 import BlogReviewScreen from './BlogReviewScreen.jsx';
 import BlogsScreen from './BlogsScreen.jsx';
 import PreviewScreen from './PreviewScreen.jsx';
@@ -26,8 +27,8 @@ function useWaiting(load, enabled) {
   return { list, error, reload, drop };
 }
 
-// The Admin's phone version of Content Studio: read a page or a blog, approve it or send it back, publish a page,
-// see what the team did. One at a time - bulk actions, deleting and editing are on the full site.
+// The Admin's phone version of Content Studio: read a page or a blog, approve it or send it back, publish it, see what the
+// team did. One at a time - bulk actions, deleting and editing are on the full site.
 export default function PhoneApp({ onOpenFullSite }) {
   const route = usePhoneRoute();
   const pages = useWaiting(getReviewQueue, route.name === 'queue' || route.name === 'published');
@@ -40,6 +41,7 @@ export default function PhoneApp({ onOpenFullSite }) {
   if (route.name === 'activity') screen = <ActivityScreen onOpenFullSite={onOpenFullSite} />;
   else if (route.name === 'blogs') screen = <BlogsScreen blogs={blogs.list} error={blogs.error} onRetry={blogs.reload} tab={blogsTab} onTab={setBlogsTab} onOpenFullSite={onOpenFullSite} />;
   else if (route.name === 'blog') screen = <BlogReviewScreen key={route.id} id={route.id} sheet={route.sheet} onMoved={blogs.drop} />;
+  else if (route.name === 'blog-publish') screen = <BlogPublishScreen key={route.id} id={route.id} blogs={blogs.list} onMoved={blogs.drop} />;
   else if (route.name === 'page') screen = <PreviewScreen key={route.id} id={route.id} sendingBack={route.sendingBack} onMoved={pages.drop} />;
   else if (route.name === 'publish') screen = <PublishScreen key={route.id} id={route.id} onPublished={(result) => { setDone(result); pages.drop(result.id); }} />;
   else if (route.name === 'published') screen = <PublishedScreen key={route.id} id={route.id} done={done} queue={pages.list} />;

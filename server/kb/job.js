@@ -1,8 +1,10 @@
 // What the job at Google does each time it runs (server/job.js, cloud/kb-sync/README.md): the blogs' Google Docs and
-// their rows in the content sheet, the drafts of approved topics, then one sync of the knowledge base.
+// their rows in the content sheet, the approved blogs' drafts in WordPress, the drafts of approved topics, then one sync of
+// the knowledge base.
 import { syncBlogRows } from '../blogDocs/sheet.js';
 import { syncBlogDocs } from '../blogDocs/sync.js';
 import { draftBlogs } from '../blogDrafting/run.js';
+import { sendBlogsToWordPress } from '../blogWordpress/send.js';
 import { getPool } from '../db/pgPool.js';
 import { listPendingMigrations } from '../db/migrate.js';
 import { knowledgeBaseConfigured } from './documents.js';
@@ -24,9 +26,10 @@ export async function runSyncJob() {
     await syncBlogRows().catch(e => explainError(e, 'the blogs\' rows in the content sheet'))
   ].filter(Boolean).join(' ');
   const saved = await saveDocs();
+  const sent = await sendBlogsToWordPress().catch(e => explainError(e, 'the approved blogs\' drafts in WordPress'));
   const drafts = await draftBlogs().catch(e => ({ finished: 0, log: explainError(e, 'drafting the blogs') }));
   const draftsSaved = drafts.finished ? await saveDocs() : '';
   const { busy, problem } = await syncKnowledgeBase();
   const synced = problem ? `Synced, with a problem: ${problem}` : 'Synced.';
-  return [saved, drafts.log, draftsSaved, busy ? 'Another sync is still running.' : synced].filter(Boolean).join(' ');
+  return [saved, sent, drafts.log, draftsSaved, busy ? 'Another sync is still running.' : synced].filter(Boolean).join(' ');
 }

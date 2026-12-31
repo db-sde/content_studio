@@ -18,6 +18,7 @@ import { getBlogSettings, saveBlogSettings } from '../repositories/blogSettingsR
 import { checkOwnPages, getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
 import { BLOG_FIELDS, addTopic, blogLogId, getBlog, getHandOver, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
 import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
+import { getBlogPost } from '../repositories/blogWordpressRepo.js';
 import { getDrafting, getFinishedSteps, getTextBefore, sendBackToDrafting, tryDraftingAgain } from '../repositories/blogDraftingRepo.js';
 import { countStyleEdits, listStyleExamples, setExampleLeftOut } from '../repositories/blogStyleRepo.js';
 import { dropProposal, getLastTurnedOn, getProposal, getStyleInUse, takeBackTurnedOn, turnOnProposal } from '../repositories/blogStyleRulesRepo.js';
@@ -25,6 +26,11 @@ import { briefOf } from '../blogDrafting/google.js';
 import { draftSoFar } from '../blogDrafting/steps.js';
 import { collectStyleEdits } from '../blogStyle/collect.js';
 import { copyscapeConfigured } from '../integrations/copyscape.js';
+import { blogSiteReady } from '../integrations/wordpressPosts.js';
+import { wordpressSite } from '../integrations/wordpressClient.js';
+import { lookAtApproved, lookAtBlog } from '../blogWordpress/look.js';
+import { answerFor } from '../blogWordpress/problems.js';
+import { publishBlog } from '../blogWordpress/publish.js';
 import { protectAgain, sentHashOf } from '../blogDocs/content.js';
 import { BLOG_ACTIONS, COPYSCAPE_RULES, KEYWORD_ROLES, isOwnPage, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
@@ -138,23 +144,24 @@ const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'o
 const costOf = async (id) => usdToInr(computeCostUsdForUsage(await getGenerationUsageForDraft(blogLogId(id))));
 
 async function blogWithNotes(id) {
-  const [blog, notes, sent, costInr, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape] = await Promise.all([
-    loadBlog(String(id)), listBlogNotes(id), getHandOver(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
+  const [blog, notes, sent, costInr, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape] = await Promise.all([
+    loadBlog(String(id)), listBlogNotes(id), getHandOver(id), costOf(id), docStatus(id), getBlogPost(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
     getCheck(id, 'copies'), copyscapeStatus()
   ]);
   const ownLinks = await checkOwnPages(linesOf({ body: blog.body, faq: [] }).flatMap(line => line.links.map(link => link.href)).filter(isOwnPage));
-  return { ...blog, autoDrafts: config.blogs.drafting, notes, sent, ownLinks, doc, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
+  return { ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), notes, sent, ownLinks, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
 }
 
 const docNotPulledIn = () => fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
 const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
 
 blogsRouter.get('/', asyncRoute(async (req, res) => {
-  const { blogs, usage } = await listBlogs();
+  const { blogs, usage, publishedThisMonth } = await listBlogs();
   const costInr = (rows) => usdToInr(computeCostUsdForUsage(rows));
   res.json({
-    blogs: blogs.map(blog => ({ ...blog, autoDrafts: config.blogs.drafting, costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
-    costThisMonthInr: costInr(usage.filter(row => row.this_month))
+    blogs: blogs.map(blog => ({ ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
+    costThisMonthInr: costInr(usage.filter(row => row.this_month)),
+    publishedThisMonth
   });
 }));
 
@@ -230,6 +237,22 @@ blogsRouter.post('/style/proposals/:id', requireRole('admin'), asyncRoute(async 
   if (!done) throw fail(409, 'This changed in the meantime. Open Style learning again to see how it stands.');
   clearStyleCache();
   res.json({ style: await stylePage() });
+}));
+
+// Asks WordPress how the approved blogs' drafts stand now. The Admin's open board does that every minute, and when they come
+// back from WordPress; the job at Google does it at each run. `changed`: how many had something new.
+const asked = (look) => look.catch(e => { throw answerFor(e); });
+blogsRouter.post('/wordpress/look', requireRole('admin'), asyncRoute(async (req, res) => {
+  res.json({ changed: await asked(lookAtApproved()) });
+}));
+// The same for one blog, with what the question before publishing it says.
+blogsRouter.get('/:id/wordpress', requireRole('admin'), asyncRoute(async (req, res) => {
+  const { id } = await loadBlog(req.params.id);
+  const pictures = await asked(lookAtBlog(id));
+  const [{ version, stage, title, topic, updated_at: changedAt }, post, doc] = await Promise.all([loadBlog(req.params.id), getBlogPost(id), getBlogDoc(id)]);
+  // Nothing changes an approved blog here until it's published, so that's when it was approved.
+  const approvedAt = stage === 'wp_draft' ? changedAt : null;
+  res.json({ name: title || topic, version, stage, approvedAt, post, pictures, docChanged: !!doc?.drive_hash, site: wordpressSite(config.blogs.wordpress.siteUrl) });
 }));
 
 blogsRouter.get('/:id', editorsOnly, asyncRoute(async (req, res) => {
@@ -376,9 +399,11 @@ blogsRouter.get('/:id/copies', editorsOnly, asyncRoute(async (req, res) => {
   res.json({ check, costInr });
 }));
 
-// The Google Doc, for the open blog: asked every minute.
+// The Google Doc, and the post in WordPress if there is one, for the open blog: asked every minute.
 blogsRouter.get('/:id/doc', editorsOnly, asyncRoute(async (req, res) => {
-  res.json({ doc: /^\d{1,9}$/.test(req.params.id) ? await docStatus(Number(req.params.id)) : null });
+  const id = /^\d{1,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
+  const [doc, post] = await Promise.all([docStatus(id), getBlogPost(id)]);
+  res.json({ doc, post });
 }));
 
 // How far Content Studio is with the draft, and the draft's brief, for the open blog: asked every minute. `drafting` is null
@@ -465,6 +490,11 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
   const missing = missingIn(blog, action);
   if (missing.length) throw fail(409, `Still missing: ${listOf(missing)}.`);
 
+  if (action === 'publish') {
+    await publishBlog(blog.id, req.currentUser.id);
+    res.json({ blog: await blogWithNotes(blog.id) });
+    return;
+  }
   if (action === 'redraft') {
     const sent = await sendBackToDrafting(blog.id, { version: blog.version, note: message, by: req.currentUser.name, userId: req.currentUser.id });
     if (sent === 'doc') throw docNotPulledIn();
@@ -482,6 +512,7 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
     to: spec.to,
     whenIdle: !!spec.whenStopped,
     docPulledIn: !!spec.docPulledIn,
+    notInWordPress: !!spec.notInWordPress,
     changes: action === 'take_over' ? draftSoFar({ blog, done: await getFinishedSteps(blog.id) }) : {},
     userId: req.currentUser.id,
     seniorId: takesIt ? req.currentUser.id : null,
@@ -490,6 +521,8 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
     event: action === 'approve' ? 'approved' : null
   });
   if (moved === 'doc') throw docNotPulledIn();
+  if (moved === 'sending') throw fail(409, 'This blog is going to WordPress at this moment. Try again in a few minutes.');
+  if (moved === 'post') throw fail(409, 'WordPress has a draft of this blog. Delete it there first. Content Studio notices that by itself.', 'in_wordpress');
   if (moved === 'blog') throw changedElsewhere(await loadBlog(req.params.id));
   if (action === 'send_to_admin') await collectStyleEdits(blog, req.currentUser.id);
   res.json({ blog: await blogWithNotes(blog.id) });

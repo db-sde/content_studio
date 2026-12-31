@@ -55,7 +55,7 @@ function Outline({ editor, described, toDecide }) {
   );
 }
 
-const READ_ONLY = { admin_review: 'The Admin has this blog now. You can read it.', wp_draft: 'The Admin approved this blog. You can read it.' };
+const READ_ONLY = { admin_review: 'The Admin has this blog now. You can read it.', wp_draft: 'The Admin approved this blog. You can read it.', published: 'This blog is live, and locked here.' };
 
 // A written blog: its text with everything about it, and handing it on. `onReview`: for the Admin, back to their review of
 // it (ReviewPage.jsx), once everything is saved.
@@ -212,6 +212,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload, onReview }) 
           />
           <p className="text-xs text-muted mt-1 flex flex-wrap gap-x-2">
             {mayEdit ? <SaveStatus state={state} onSave={save} /> : <span>{READ_ONLY[blog.stage] || 'You can read this blog.'}</span>}
+            {blog.stage === 'published' && blog.post?.address && <a className={link} href={blog.post.address} target="_blank" rel="noreferrer">Open the page</a>}
             <span>· Last changed by {savedAt ? 'you' : blog.updated_by_name}, {timeAgo(savedAt || blog.updated_at)}</span>
             <DocStatus doc={doc} version={saver.version()} />
             <SheetProblem doc={doc} />

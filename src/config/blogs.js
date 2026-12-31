@@ -14,6 +14,9 @@ export const BLOG_STAGES = {
 };
 export const BLOG_STEPS = ['Topic', 'Draft and checks', 'Senior review', 'Admin review', 'WordPress draft', 'Published'];
 
+// What the team aims for.
+export const BLOGS_A_MONTH = 150;
+
 export const KEYWORD_ROLES = ['primary', 'secondary', 'tertiary'];
 
 // The stages at which Content Studio itself has the blog: the job at Google works on it (server/blogDrafting/run.js).
@@ -23,7 +26,7 @@ export const MAX_DRAFTING_TRIES = 3;
 
 // Every way a person can move a blog. `needs`: what must be filled in first (see missingIn). `needsMessage`: the
 // person has to say why. `whenStopped`: only while Content Studio can't go on with it, or its drafts are switched off.
-// `docPulledIn`: not while its Google Doc has changes that aren't in the blog yet.
+// `docPulledIn`: not while its Google Doc has changes that aren't in the blog yet. `notInWordPress`: not while WordPress has it.
 const EDITORS = ['senior', 'admin'];
 export const BLOG_ACTIONS = {
   approve_topic: { from: 'topic_suggested', to: 'topic_approved', roles: EDITORS, needs: 'topic' },
@@ -35,9 +38,12 @@ export const BLOG_ACTIONS = {
   redraft: { from: 'senior_review', to: 'drafting', roles: EDITORS, needsMessage: true },
   send_to_admin: { from: 'senior_review', to: 'admin_review', roles: EDITORS, needs: 'blog' },
   send_back: { from: 'admin_review', to: 'senior_review', roles: ['admin'], needsMessage: true },
-  // Nothing goes to the website by this: the blog waits for WordPress, and nobody can change it until then.
+  // Nothing goes live by this: the job at Google makes a draft of it in WordPress (server/blogWordpress/send.js). Its text is
+  // locked from here on. People work on it in WordPress then, and nothing may ever write over what they add there.
   approve: { from: 'admin_review', to: 'wp_draft', roles: ['admin'], needs: 'blog', docPulledIn: true },
-  take_back: { from: 'wp_draft', to: 'admin_review', roles: ['admin'] }
+  take_back: { from: 'wp_draft', to: 'admin_review', roles: ['admin'], notInWordPress: true },
+  // Its draft in WordPress goes live (server/blogWordpress/publish.js), once that has all it needs (missingInDraft).
+  publish: { from: 'wp_draft', to: 'published', roles: ['admin'] }
 };
 
 export const mayWorkOnBlogs = (role) => EDITORS.includes(role);
@@ -45,6 +51,15 @@ export const mayDo = (action, role, stage) => {
   const spec = BLOG_ACTIONS[action];
   return !!spec && [spec.from].flat().includes(stage) && spec.roles.includes(role);
 };
+
+// Whether WordPress has an approved blog, by its row (migration 036): not when its draft was deleted there, or is on another
+// website than blogs go to now.
+export const isInWordPress = (row) => !!row?.post_id && !['trash', 'gone', 'other_site'].includes(row.post_status);
+
+// What a draft in WordPress still needs before the Admin can publish it, in words. `details`: what it has (migration 036).
+export const missingInDraft = ({ mainImage, categories, tags }) => [
+  !mainImage && 'a featured image', !categories.length && 'a category', !tags.length && 'tags'
+].filter(Boolean);
 
 // While the Admin has a blog, the Senior can only read it.
 export function mayEditBlog(role, stage) {
@@ -112,6 +127,7 @@ export function missingIn(blog, action) {
   if (!String(blog.seo_title || '').trim()) missing.push('the SEO title');
   if (!String(blog.meta_description || '').trim()) missing.push('the meta description');
   if (!String(blog.slug || '').trim()) missing.push('the web address (slug)');
+  if ((blog.faq || []).some(q => !q.question || !q.answer)) missing.push('a question or an answer in the FAQ');
   return missing;
 }
 

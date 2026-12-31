@@ -10,7 +10,7 @@ export function StageBar({ stage }) {
   return (
     <ol className={`${card} flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3.5 my-5`}>
       {BLOG_STEPS.map((name, i) => {
-        const done = i < current;
+        const done = i < current || stage === 'published';
         return (
           <li key={name} aria-current={i === current ? 'step' : undefined} className="flex items-center gap-2 text-xs font-semibold">
             <span className={`w-5.5 h-5.5 rounded-full inline-flex items-center justify-center text-[11px] ${

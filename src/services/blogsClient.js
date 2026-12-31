@@ -39,7 +39,14 @@ export const decideStyle = (id, decision) => postJSON(`/api/blogs/style/proposal
 // Drops a suggested link, or takes that back.
 export const setLinkDropped = (id, { url, dropped }) => putJSON(`/api/blogs/${id}/links/dropped`, { url, dropped }).then(r => r.check);
 // How the blog's Google Doc stands, or null.
-export const getBlogDoc = (id) => getJSON(`/api/blogs/${id}/doc`).then(r => r.doc);
+export const getBlogDoc = (id) => getDocAndPost(id).then(r => r.doc);
+// The same with its post in WordPress, or null: { doc, post } (postStatus in server/repositories/blogWordpressRepo.js).
+export const getDocAndPost = (id) => getJSON(`/api/blogs/${id}/doc`);
+// The Admin's look at the approved blogs' drafts in WordPress as they are now: { changed }, how many had something new.
+export const lookAtWordPress = () => postJSON('/api/blogs/wordpress/look', {});
+// The same for one blog, before it's published: { name, version, stage, approvedAt, post, pictures, docChanged, site }, `site`
+// being { host, staging } and `pictures` the addresses of its first three.
+export const getBlogPost = (id) => getJSON(`/api/blogs/${id}/wordpress`);
 // { drafting, brief }: how far Content Studio is with the blog's draft, { stage, doing, problem, stopped }, or null when a
 // person has the blog; and what it found out before it wrote (Brief.jsx).
 export const getDrafting = (id) => getJSON(`/api/blogs/${id}/drafting`);

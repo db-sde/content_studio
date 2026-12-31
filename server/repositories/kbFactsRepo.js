@@ -23,7 +23,8 @@ const PAGE = `
   FROM kb_pages p`;
 
 const MAX_ATTEMPTS = 3;
-const IS_DUE = `p.status IN ('indexed', 'failed') AND p.content_hash IS NOT NULL AND p.facts_key IS DISTINCT FROM ${KEY}
+// An automated blog gives none (server/kb/blogPages.js).
+const IS_DUE = `p.source <> 'blog' AND p.status IN ('indexed', 'failed') AND p.content_hash IS NOT NULL AND p.facts_key IS DISTINCT FROM ${KEY}
   AND NOT (p.facts_failed_key IS NOT DISTINCT FROM ${KEY} AND p.facts_attempts >= ${MAX_ATTEMPTS})`;
 
 // Whether any page is, without fetching its text.

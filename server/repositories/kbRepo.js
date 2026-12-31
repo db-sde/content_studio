@@ -1,7 +1,7 @@
 import { getDb } from '../db/index.js';
 import { withTransaction } from '../db/pgPool.js';
 
-// The knowledge base's pages, sections, sync and usage (migrations 022 to 025). Its facts are in kbFactsRepo.js.
+// The knowledge base's pages, sections, sync and usage (migrations 022 to 025, and 037). Its facts are in kbFactsRepo.js.
 
 // A document is read again when it's new or back again, was edited or renamed, or is now labelled as
 // something else.
@@ -14,10 +14,11 @@ const TO_READ = `(EXCLUDED.status = 'pending' AND (
 // Can't be opened, or isn't a page.
 const SET_ASIDE = `EXCLUDED.status <> 'pending'`;
 
-// A page is a document in Drive or a draft in Content Studio.
-const SOURCE_ID = { drive: 'drive_file_id', studio: 'draft_id' };
+// A page is a document in Drive, a draft in Content Studio, or an automated blog that's live.
+const SOURCE_ID = { drive: 'drive_file_id', studio: 'draft_id', blog: 'blog_id' };
+const idType = (source) => (source === 'blog' ? 'int' : 'text');
 
-// Saves what there is now: [{ id (the document's or draft's), title, pageType, universityId, programId, labelProblem,
+// Saves what there is now: [{ id (the document's, draft's or blog's), title, pageType, universityId, programId, labelProblem,
 // revision, status, error }], where status is 'pending' (can be read), 'failed' (can't be opened) or 'skipped' (not
 // a page). A document that hasn't changed isn't written, so its status stays. Returns { added, changed }.
 export async function savePages(source, docs) {
@@ -25,7 +26,7 @@ export async function savePages(source, docs) {
   const { rows } = await db.query(`
     INSERT INTO kb_pages (source, ${SOURCE_ID[source]}, title, page_type, university_id, program_id, label_problem, drive_revision, status, error)
     SELECT $2, d.id, d.title, d."pageType", d."universityId", d."programId", d."labelProblem", d.revision, d.status, d.error
-    FROM jsonb_to_recordset($1::jsonb) AS d(id text, title text, "pageType" text, "universityId" int, "programId" int,
+    FROM jsonb_to_recordset($1::jsonb) AS d(id ${idType(source)}, title text, "pageType" text, "universityId" int, "programId" int,
       "labelProblem" text, revision text, status text, error text)
     ON CONFLICT (${SOURCE_ID[source]}) DO UPDATE SET
       title = EXCLUDED.title,
@@ -50,12 +51,13 @@ export async function savePages(source, docs) {
   return { added, changed: rows.length - added };
 }
 
-// Documents and drafts that are no longer there. They're kept, marked as removed, in case they come back.
+// Documents and drafts that are no longer there, and blogs that aren't live any more. They're kept, marked as removed, in
+// case they come back.
 export async function markPagesRemoved(source, idsStillThere) {
   const db = await getDb();
   const { rowCount } = await db.query(`
     UPDATE kb_pages SET status = 'removed', error = NULL, updated_at = iso_now()
-    WHERE source = $2 AND status <> 'removed' AND NOT (${SOURCE_ID[source]} = ANY($1::text[]))
+    WHERE source = $2 AND status <> 'removed' AND NOT (${SOURCE_ID[source]} = ANY($1::${idType(source)}[]))
   `, [idsStillThere, source]);
   return rowCount;
 }
@@ -65,9 +67,10 @@ export async function markPagesRemoved(source, idsStillThere) {
 export async function listDuePages(limit) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT id, drive_file_id, draft_id, title, content_hash, attempts FROM kb_pages
-    WHERE status IN ('pending', 'failed') AND next_attempt_at <= iso_now() AND drive_revision IS NOT NULL
-    ORDER BY next_attempt_at, id LIMIT $1
+    SELECT p.id, p.drive_file_id, p.draft_id, p.blog_id, w.post_id, p.title, p.content_hash, p.attempts
+    FROM kb_pages p LEFT JOIN blog_wordpress w ON w.blog_id = p.blog_id
+    WHERE p.status IN ('pending', 'failed') AND p.next_attempt_at <= iso_now() AND p.drive_revision IS NOT NULL
+    ORDER BY p.next_attempt_at, p.id LIMIT $1
   `, [limit]);
   return rows;
 }
@@ -116,7 +119,7 @@ export async function findSections({ embedding, words, universityIds, programIds
     ), pool AS (
       SELECT s.id, p.program_id, s.embedding <=> $1::vector AS distance, ts_rank(s.search_words, asked.words) AS words
       FROM kb_sections s JOIN kb_pages p ON p.id = s.page_id CROSS JOIN asked
-      WHERE p.status NOT IN ('removed', 'skipped') AND (cardinality($3::int[]) = 0 OR p.university_id = ANY($3::int[]))
+      WHERE p.status NOT IN ('removed', 'skipped') AND p.source <> 'blog' AND (cardinality($3::int[]) = 0 OR p.university_id = ANY($3::int[]))
     ), ranked AS (
       SELECT id, program_id, 1.0 / (60 + rank() OVER (ORDER BY distance))
         + CASE WHEN words > 0 THEN 1.0 / (60 + rank() OVER (ORDER BY words DESC)) ELSE 0 END AS score
@@ -260,6 +263,24 @@ export async function saveLivePages(pages) {
   `, [JSON.stringify(pages)]);
 }
 
+// What is known of the pages that are automated blogs: [{ id (the blog's), url }], `url` being null when no blog may link to it.
+// Their summary and keywords are the blog's own, which don't change any more once it's live.
+export async function saveBlogDetails(blogs) {
+  const db = await getDb();
+  await db.query(`
+    UPDATE kb_pages p SET wp_url = l.url, wp_status = CASE WHEN l.url IS NULL THEN 'not_live' ELSE 'live' END, summary = NULLIF(b.summary, ''),
+      primary_keyword = (SELECT lower(k->>'keyword') FROM jsonb_array_elements(b.keywords) k WHERE k->>'role' = 'primary' LIMIT 1), updated_at = iso_now()
+    FROM jsonb_to_recordset($1::jsonb) AS l(id int, url text) JOIN blogs b ON b.id = l.id
+    WHERE p.blog_id = l.id AND (p.wp_url IS DISTINCT FROM l.url OR p.summary IS DISTINCT FROM NULLIF(b.summary, ''))
+  `, [JSON.stringify(blogs)]);
+  await db.query(`
+    INSERT INTO kb_keywords (page_id, keyword, role)
+    SELECT p.id, lower(k->>'keyword'), k->>'role' FROM kb_pages p JOIN blogs b ON b.id = p.blog_id CROSS JOIN LATERAL jsonb_array_elements(b.keywords) k
+    WHERE p.blog_id = ANY($1::int[]) AND k->>'role' IN ('primary', 'secondary')
+    ON CONFLICT (page_id, lower(keyword)) DO NOTHING
+  `, [blogs.map(blog => blog.id)]);
+}
+
 // ---------------------------------------------------------------- the sync
 
 // Leaves word for the next sync, whichever server runs it. `full`: compare everything, and try the pages that
@@ -356,7 +377,7 @@ export async function countPagesByType() {
 export async function listPagesWithProblems(limit) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT id, title, page_type AS "pageType", drive_file_id AS "driveFileId", draft_id AS "draftId",
+    SELECT id, title, page_type AS "pageType", drive_file_id AS "driveFileId", draft_id AS "draftId", blog_id AS "blogId",
       CASE WHEN status = 'failed' THEN error ELSE coalesce(label_problem, facts_error) END AS reason, (count(*) OVER ())::int AS total
     FROM kb_pages WHERE ${COUNTED} AND (status = 'failed' OR label_problem IS NOT NULL OR (facts_error IS NOT NULL AND facts_attempts > 0))
     ORDER BY status = 'failed' DESC, lower(title), id LIMIT $1

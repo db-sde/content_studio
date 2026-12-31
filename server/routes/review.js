@@ -12,6 +12,7 @@ import { listBlogsToReview } from '../repositories/blogsRepo.js';
 import { listReviewQueue, getReviewContext, listTeamActivity } from '../repositories/reviewRepo.js';
 import { queueItem, buildReviewPage, changeLabels, activityItem } from '../utils/reviewPage.js';
 import { checkBeforePublish, wordpressSite } from '../integrations/wordpressClient.js';
+import { blogSiteReady } from '../integrations/wordpressPosts.js';
 import { pageTitle } from '../integrations/wordpressAcf.js';
 import { transformToACF } from '../../src/config/schemas.js';
 
@@ -39,7 +40,7 @@ reviewRouter.get('/queue', asyncRoute(async (req, res) => {
 }));
 
 reviewRouter.get('/blogs', asyncRoute(async (req, res) => {
-  res.json({ items: await listBlogsToReview() });
+  res.json({ items: (await listBlogsToReview()).map(blog => ({ ...blog, wordpressReady: blogSiteReady() })) });
 }));
 
 reviewRouter.get('/activity', asyncRoute(async (req, res) => {

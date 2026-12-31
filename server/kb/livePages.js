@@ -48,7 +48,8 @@ export async function updateLivePages(draftId = null) {
     const key = pageKey(labelPage(page, { universities, programs }));
     if (key) urls.set(key, page.url);
   }
-  const live = pages.map(p => ({ id: p.id, url: urls.get(pageKey(p)) || null }));
+  // The automated blogs know their own address (blogPages.js).
+  const live = pages.filter(p => p.source !== 'blog').map(p => ({ id: p.id, url: urls.get(pageKey(p)) || null }));
   // Without WordPress's own list, a page that isn't in it proves nothing.
   await saveLivePages(askWordPress ? live : live.filter(p => p.url));
 }
