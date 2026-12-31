@@ -1,6 +1,6 @@
 // Which pages are live on WordPress, and where: internal links may only go to those. WordPress itself says so,
 // since most live pages weren't published from Content Studio; it's only read here. A live page is matched to its
-// document by what it's about (university and program) or, for blogs and category pages, by its title.
+// document by what it's about: its university and program, or for blogs and category pages what its title says.
 import { config } from '../config.js';
 import { listLiveTitles } from '../integrations/wordpressClient.js';
 import { pageTitle } from '../integrations/wordpressAcf.js';

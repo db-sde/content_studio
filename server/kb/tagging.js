@@ -230,10 +230,21 @@ export function labelPage({ pageType, title, universityId = null }, lists) {
   return { ...label, universityId: university.id, programId: program.id };
 }
 
-// What makes two pages the same page: the program or university they're about or, for blogs and category
-// pages, the title. Null when that isn't known.
+// What a category page is about, by its title: the team calls the document "Copy of Dedicated Online MCA Page" where the
+// website just says "Online MCA". Null when nothing is left.
+const DOCUMENT_WORDS = new Set(['copy', 'of', 'dedicated']);
+function categoryIn(title) {
+  const words = universityNameKey(title).replace(/\bemba\b/g, 'executive mba').replace(/\bm sc\b/g, 'msc').split(' ')
+    .filter(word => word === 'distance' || (!FILLER.has(word) && !DOCUMENT_WORDS.has(word)));
+  // "Online MBA in Finance Specialization Page" is about finance, but "Online BBA Specialization Page" is about all of a BBA's
+  // specializations, so it isn't the page "Online BBA".
+  const namesOne = words.filter(word => !['distance', 'executive', 'specialization'].includes(word)).length > 1;
+  return words.filter(word => word !== 'specialization' || !namesOne).join(' ') || null;
+}
+
+// What makes two pages the same page: the program or university they're about, a category page's subject, or a blog's
+// title. Null when that isn't known.
 export function pageKey({ pageType, title, universityId, programId }) {
-  const what = { university: universityId, course: programId, specialization: programId }[pageType];
-  const subject = ['blog', 'category'].includes(pageType) ? universityNameKey(title) : what;
+  const subject = { university: universityId, course: programId, specialization: programId, category: categoryIn(title), blog: universityNameKey(title) }[pageType];
   return subject ? `${pageType}:${subject}` : null;
 }

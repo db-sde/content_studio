@@ -11,7 +11,7 @@ import { startGoogle, HEADINGS } from './helpers/googleStub.js';
 import { config } from '../server/config.js';
 import { FOLDER, SHORTCUT, WORD_FILES, __setGoogleForTests } from '../server/integrations/googleDrive.js';
 import { listUniversities, listAllPrograms } from '../server/repositories/universitiesRepo.js';
-import { labelDocument, readCourse } from '../server/kb/tagging.js';
+import { labelDocument, pageKey, readCourse } from '../server/kb/tagging.js';
 import { cleanMarkdown } from '../server/kb/sections.js';
 import { syncDocumentList, readDocument, readMap, readMapHash, knowledgeBaseConfigured } from '../server/kb/documents.js';
 
@@ -95,6 +95,25 @@ test('a blog may be about one university or none, and a category page is about n
   assert.deepEqual(blog('NMIMS vs Amity: Which Online MBA?'), [null, null, null]);
   const category = label({ title: 'Untitled document', row: { scope: 'Not University-Specific', course: 'Online MCA', specialization: 'Cyber Security & Blockchain', pageType: 'Category Specialization Page' } });
   assert.deepEqual(category, { pageType: 'category', university: null, program: null, labelProblem: null, skipped: null });
+});
+
+test('a category page is known by its subject, whatever words the team puts around it', () => {
+  const subject = (title) => pageKey({ pageType: 'category', title });
+  const onTheWebsite = ['Online MBA', 'Distance MBA', 'Online Executive MBA', 'Online MCA', 'Online BBA', 'Online MSc', 'Online BCA'];
+  const rows = JSON.parse(fs.readFileSync(new URL('./fixtures/content-sheet-map.json', import.meta.url), 'utf8')).filter(([, , , pageType]) => /^category/i.test(pageType));
+  const documentsOf = (page) => rows.filter(([, , , , title]) => subject(title) === subject(page)).map(([, course, specialization]) => [course, specialization]);
+  const general = 'Not applicable (category page)';
+  assert.deepEqual(onTheWebsite.map(documentsOf), [...onTheWebsite.slice(0, 6).map(page => [[page, general]]), []], 'each has the one document that is about it');
+
+  // No two documents in the sheet are taken for the same page, except those with the very same name.
+  const titles = [...new Set(rows.map(([, , , , title]) => title))];
+  assert.equal(new Set(titles.map(subject)).size, titles.length);
+
+  assert.equal(subject('Online MBA in Finance Dedicated Specialization Page'), subject('Online MBA in Finance'));
+  assert.notEqual(subject('Dedicated Online BBA Specialization Page'), subject('Online BBA'), 'a page about all specializations');
+  assert.notEqual(subject('Distance MBA'), subject('Online MBA'));
+  assert.equal(subject('Copy of Dedicated Page'), null);
+  assert.notEqual(pageKey({ pageType: 'blog', title: 'Online MBA Program' }), pageKey({ pageType: 'blog', title: 'Online MBA' }), 'a blog goes by its whole title');
 });
 
 test('a program missing from the list keeps the university and says what to add', () => {
