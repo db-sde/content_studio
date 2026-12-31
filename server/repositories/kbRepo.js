@@ -135,6 +135,47 @@ export async function findSections({ embedding, words, universityIds, programIds
   }));
 }
 
+// A page (`p`) that's live on WordPress, and still one of ours.
+export const LIVE_PAGE = `p.wp_status = 'live' AND p.status NOT IN ('removed', 'skipped')`;
+
+export async function countLivePages() {
+  const db = await getDb();
+  const { rows } = await db.query(`SELECT count(DISTINCT p.wp_url)::int AS n FROM kb_pages p WHERE ${LIVE_PAGE}`);
+  return rows[0].n;
+}
+
+// The live pages closest to any of several questions (`embeddings`), each question's best one first, then each one's
+// second best, and so on. The pages of these universities and programs come in between, the closest first. `without`:
+// addresses that aren't wanted, without a "/" at the end.
+export async function findLivePages({ embeddings, universityIds, programIds, without, limit }) {
+  const db = await getDb();
+  // The distances come first, on their own: sorting whole embeddings takes 50 times as long.
+  const { rows } = await db.query(`
+    WITH asked AS MATERIALIZED (
+      SELECT q.n, q.embedding::vector AS embedding FROM unnest($1::text[]) WITH ORDINALITY AS q(embedding, n)
+    ), distances AS MATERIALIZED (
+      SELECT asked.n, s.page_id, s.embedding <=> asked.embedding AS distance
+      FROM kb_sections s JOIN kb_pages p ON p.id = s.page_id CROSS JOIN asked
+      WHERE ${LIVE_PAGE} AND rtrim(p.wp_url, '/') <> ALL($4::text[])
+    ), places AS (
+      SELECT page_id, min(distance) AS distance, row_number() OVER (PARTITION BY n ORDER BY min(distance), page_id) AS place FROM distances GROUP BY n, page_id
+    ), close AS (
+      SELECT page_id, min(distance) AS distance, min(place) AS place FROM places GROUP BY page_id
+    ), pages AS (
+      SELECT p.*, close.distance, close.place,
+        COALESCE(p.program_id = ANY($3::int[]) OR (p.page_type = 'university' AND p.university_id = ANY($2::int[])), false) AS named
+      FROM close JOIN kb_pages p ON p.id = close.page_id
+    ), ranked AS (
+      SELECT *, LEAST(place, CASE WHEN named THEN row_number() OVER (PARTITION BY named ORDER BY distance, id) END) AS rank FROM pages
+    ), once AS (
+      SELECT DISTINCT ON (wp_url) * FROM ranked ORDER BY wp_url, rank, id
+    )
+    SELECT wp_url AS url, title, page_type AS type, university_id AS "universityId", primary_keyword AS keyword, summary
+    FROM once ORDER BY rank, distance, id LIMIT $5
+  `, [embeddings.map(e => `[${e.join(',')}]`), universityIds, programIds, without, limit]);
+  return rows;
+}
+
 // What one AI call for the knowledge base used (step: facts, embed or search).
 export async function recordKbUsage({ step, pageId = null, model, batch = false, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 }) {
   const db = await getDb();
@@ -214,7 +255,7 @@ export async function takeSyncLease(owner, until) {
     UPDATE kb_state s SET locked_by = $1, locked_until = $2, full_sync_asked_at = NULL, published_draft_ids = '{}',
       last_full_check_at = CASE WHEN before.full_sync_asked_at IS NULL THEN before.last_full_check_at END
     FROM before WHERE s.id = before.id
-    RETURNING before.drive_page_token AS "pageToken", before.last_full_check_at AS "lastFullCheckAt",
+    RETURNING before.drive_page_token AS "pageToken", before.map_hash AS "mapHash", before.last_full_check_at AS "lastFullCheckAt",
       before.full_sync_asked_at IS NOT NULL AS "fullAsked", before.published_draft_ids AS "publishedDraftIds"
   `, [owner, until]);
   return rows[0] || null;
@@ -235,12 +276,14 @@ export async function endSync(owner, { problem, fullCheckDone }) {
   `, [owner, problem, fullCheckDone]);
 }
 
-// Drive has been checked up to `pageToken`; `listProblems` is given when the list of documents was read.
-export async function saveDriveCheck({ pageToken, listProblems = null }) {
+// Drive has been checked up to `pageToken`; the others are given when the list of documents was read.
+export async function saveDriveCheck({ pageToken, mapHash = null, listProblems = null }) {
   const db = await getDb();
   await db.query(`
-    UPDATE kb_state SET drive_page_token = $1, last_synced_at = iso_now(), list_problems = coalesce($2, list_problems) WHERE id = 1
-  `, [pageToken, listProblems && JSON.stringify(listProblems)]);
+    UPDATE kb_state SET drive_page_token = $1, last_synced_at = iso_now(), list_problems = coalesce($2, list_problems),
+      map_hash = coalesce($3, map_hash)
+    WHERE id = 1
+  `, [pageToken, listProblems && JSON.stringify(listProblems), mapHash]);
 }
 
 // Pages that failed are tried again now, not when their turn comes.

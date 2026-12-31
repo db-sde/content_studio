@@ -134,7 +134,7 @@ export async function setFactChecked(id, userId) {
 //   matches: none of these.
 const WITH_STATUS = `
   WITH facts AS (
-    SELECT f.*, p.title AS page_title, p.page_type, p.drive_file_id, p.draft_id, pr.mode, pr.program, pr.specialization,
+    SELECT f.*, p.title AS page_title, p.page_type, p.drive_file_id, p.wp_url, p.draft_id, pr.mode, pr.program, pr.specialization,
       concat_ws('|', f.university_id, pr.mode, pr.program) AS subject,
       CASE WHEN f.fact_type = 'naac' THEN 0 ELSE coalesce(f.year, 0) END AS of_year
     FROM kb_facts f JOIN kb_pages p ON p.id = f.source_page_id LEFT JOIN programs pr ON pr.id = f.program_id
@@ -182,15 +182,46 @@ export async function listFactsForWriting({ pageIds, programIds, everywhereIds =
   const db = await getDb();
   const { rows } = await db.query(`${WITH_STATUS}, wanted AS (
       SELECT DISTINCT ON (subject, specialization, fact_type, unit_or_period, of_year, normalized_value)
-        subject, university_id, mode, program, specialization, fact_type, value, unit_or_period, year, status, source_page_id = ANY($1::int[]) AS on_page
+        subject, university_id, mode, program, specialization, fact_type, value, unit_or_period, year, source_quote, status, source_page_id = ANY($1::int[]) AS on_page
       FROM labelled WHERE status <> 'no_source' AND (source_page_id = ANY($1::int[]) OR program_id = ANY($2::int[])
         OR (program_id = ANY($4::int[]) AND fact_type = ANY($5::text[]) AND (fact_type <> 'fee' OR unit_or_period = 'total')))
       ORDER BY subject, specialization, fact_type, unit_or_period, of_year, normalized_value, status = 'conflict' DESC, source_page_id = ANY($1::int[]) DESC, id
     )
-    SELECT un.short_name AS university, w.mode, w.program, w.specialization, w.fact_type AS type, w.value, w.unit_or_period AS unit, w.year, w.status
+    SELECT un.short_name AS university, w.mode, w.program, w.specialization, w.fact_type AS type, w.value, w.unit_or_period AS unit, w.year,
+      w.source_quote AS quote, w.status
     FROM wanted w JOIN universities un ON un.id = w.university_id
     ORDER BY w.on_page DESC, w.subject, w.specialization NULLS FIRST, w.fact_type, w.unit_or_period LIMIT $3
   `, [pageIds, programIds, limit, everywhereIds, types]);
+  return rows;
+}
+
+// What our pages say about these universities and programs, to compare a text with: each fact once, with every page that
+// has it (the ones a person checked first), without the ones that have no source. `values`: also the facts of these
+// universities' other courses that have one of these values. `everywhereIds` and `types` as above. Of what our pages
+// disagree on, every side is there; `thing` is the same for all of them.
+export async function listFactsToCompare({ universityIds, programIds, values = [], everywhereIds = [], types = [], limit = 400 }) {
+  const db = await getDb();
+  const { rows } = await db.query(`${WITH_STATUS}, wanted AS (
+      SELECT id, status, subject, fact_type, unit_or_period FROM labelled
+      WHERE status <> 'no_source' AND ((university_id = ANY($1::int[]) AND (program_id IS NULL OR program_id = ANY($2::int[])
+          OR (normalized_value = ANY($3::text[]) AND specialization IS NULL)))
+        OR (program_id = ANY($4::int[]) AND fact_type = ANY($5::text[]) AND (fact_type <> 'fee' OR unit_or_period = 'total')))
+    ), compared AS (
+      SELECT l.*, l.id IN (SELECT id FROM wanted) AS named FROM labelled l
+      WHERE l.id IN (SELECT id FROM wanted) OR (l.status = 'conflict'
+        AND (l.subject, l.fact_type, l.unit_or_period) IN (SELECT subject, fact_type, unit_or_period FROM wanted WHERE status = 'conflict'))
+    )
+    SELECT un.short_name AS university, c.mode, c.program, c.specialization, c.fact_type AS type, min(c.value) AS value,
+      c.normalized_value AS normalized, c.unit_or_period AS unit, max(c.year) AS year, min(c.source_quote) AS quote, CASE WHEN bool_or(c.status = 'conflict') THEN 'conflict' ELSE 'matches' END AS status,
+      concat_ws('|', c.subject, c.fact_type, c.unit_or_period) AS thing,
+      jsonb_agg(jsonb_build_object('title', c.page_title, 'type', c.page_type, 'wpUrl', c.wp_url, 'driveFileId', c.drive_file_id,
+        'checkedAt', c.checked_at, 'checkedBy', u.name) ORDER BY c.checked_at IS NULL, c.specialization IS NOT NULL, c.source_page_id) AS pages
+    FROM compared c JOIN universities un ON un.id = c.university_id LEFT JOIN users u ON u.id = c.checked_by_user_id
+    GROUP BY un.short_name, c.subject, c.mode, c.program, c.specialization, c.fact_type, c.unit_or_period, c.of_year, c.normalized_value
+    ORDER BY bool_or(c.named) DESC, bool_or(c.university_id = ANY($1::int[])) DESC, c.specialization IS NOT NULL, c.subject, c.specialization,
+      c.fact_type, c.unit_or_period, c.of_year, c.normalized_value
+    LIMIT $6
+  `, [universityIds, programIds, values, everywhereIds, types, limit]);
   return rows;
 }
 

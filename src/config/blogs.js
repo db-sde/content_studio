@@ -16,14 +16,22 @@ export const BLOG_STEPS = ['Topic', 'Draft and checks', 'Senior review', 'Admin 
 
 export const KEYWORD_ROLES = ['primary', 'secondary', 'tertiary'];
 
+// The stages at which Content Studio itself has the blog: the job at Google works on it (server/blogDrafting/run.js).
+export const DRAFTING_STAGES = ['drafting', 'checks'];
+// After this many tries without getting further, a blog waits for a person.
+export const MAX_DRAFTING_TRIES = 3;
+
 // Every way a person can move a blog. `needs`: what must be filled in first (see missingIn). `needsMessage`: the
-// person has to say why.
+// person has to say why. `whenStopped`: only while Content Studio can't go on with it, or its drafts are switched off.
 const EDITORS = ['senior', 'admin'];
 export const BLOG_ACTIONS = {
   approve_topic: { from: 'topic_suggested', to: 'topic_approved', roles: EDITORS, needs: 'topic' },
   reject_topic: { from: 'topic_suggested', to: 'rejected', roles: EDITORS, needsMessage: true },
-  // Until the app writes the drafts itself (phase 6), a person does.
+  // Content Studio writes the draft, unless a person starts first or it can't go on.
   start_writing: { from: 'topic_approved', to: 'senior_review', roles: EDITORS },
+  take_over: { from: DRAFTING_STAGES, to: 'senior_review', roles: EDITORS, whenStopped: true },
+  // Content Studio writes it again. The message says what should change.
+  redraft: { from: 'senior_review', to: 'drafting', roles: EDITORS, needsMessage: true },
   send_to_admin: { from: 'senior_review', to: 'admin_review', roles: EDITORS, needs: 'blog' },
   send_back: { from: 'admin_review', to: 'senior_review', roles: ['admin'], needsMessage: true }
 };
@@ -31,7 +39,7 @@ export const BLOG_ACTIONS = {
 export const mayWorkOnBlogs = (role) => EDITORS.includes(role);
 export const mayDo = (action, role, stage) => {
   const spec = BLOG_ACTIONS[action];
-  return !!spec && spec.from === stage && spec.roles.includes(role);
+  return !!spec && [spec.from].flat().includes(stage) && spec.roles.includes(role);
 };
 
 // While the Admin has a blog, the Senior can only read it.
@@ -40,11 +48,22 @@ export function mayEditBlog(role, stage) {
   return mayWorkOnBlogs(role) && ['topic_suggested', 'topic_approved', 'senior_review'].includes(stage);
 }
 
-// Whose turn it is: the role a blog at this stage waits for, or null.
-export function waitsFor(stage) {
-  if (['topic_suggested', 'topic_approved', 'senior_review'].includes(stage)) return 'senior';
+// Whose turn it is: the role a blog at this stage waits for, or null. An approved topic waits for Content Studio, or for a
+// person while its drafts are switched off (no `autoDrafts`).
+export function waitsFor(stage, autoDrafts) {
+  if (['topic_suggested', 'senior_review'].includes(stage)) return 'senior';
+  if (!autoDrafts && ['topic_approved', ...DRAFTING_STAGES].includes(stage)) return 'senior';
   return stage === 'admin_review' ? 'admin' : null;
 }
+
+// Whether a person should look at a claim that the fact check found (its statuses: server/ai/blogFactCheck.js).
+export const needsLook = (claim) => !['matches', 'linked'].includes(claim.status);
+
+// The website's own pages. A link to one is no source for a fact, and putting it in changes nothing that the fact check
+// looked at (textKey in server/repositories/blogsRepo.js has the same rule).
+export const isOwnPage = (href) => /^https?:\/\/(?:[a-z0-9-]+\.)*degreebaba\.com(?:[/?#]|$)/i.test(href);
+// With and without a "/" at the end, it's the same address.
+export const addressKey = (href) => String(href || '').trim().replace(/\/+$/, '');
 
 const isEmpty = (html) => !String(html || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
 const primaryKeywordOf = (blog) => (blog.keywords || []).find(k => k.role === 'primary')?.keyword || '';

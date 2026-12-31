@@ -23,7 +23,7 @@ const TOPICS = [
   ['exam_mode', /\b(exams?|proctor\w*|assessments?)\b/i],
   ['placement', /\b(placements?|salary|salaries|recruit\w*|packages?)\b/i]
 ];
-const topicsIn = (text) => TOPICS.filter(([, words]) => words.test(text)).map(([type]) => type);
+export const topicsIn = (text) => TOPICS.filter(([, words]) => words.test(text)).map(([type]) => type);
 export const factTypesFor = (heading, title) => (topicsIn(heading).length ? topicsIn(heading) : topicsIn(title));
 
 const PASSAGES = 12;
@@ -31,10 +31,10 @@ const PASSAGES = 12;
 const MAX_TOKENS = 8000;
 // The live app's web host (Vercel) stops waiting after 2 minutes.
 const TIMEOUT_MS = 90000;
-const LOGGED_CHARS = 8000;
+export const LOGGED_CHARS = 8000;
 
-const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-const protectedIn = (html) => [...String(html || '').matchAll(/<span data-locked="[^"]*">([\s\S]*?)<\/span>/g)].map(m => textOf(m[1])).filter(Boolean);
+export const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+export const protectedIn = (html) => [...String(html || '').matchAll(/<span data-locked="[^"]*">([\s\S]*?)<\/span>/g)].map(m => textOf(m[1])).filter(Boolean);
 
 function failed(message) {
   const err = new Error(`${message} Your text wasn't changed.`);
@@ -44,23 +44,29 @@ function failed(message) {
 
 // ---------------------------------------------------------------- the request
 
+// The rules for everything that's written for a blog, a whole draft too (blogDraft.js).
+export const FACT_RULES = `- Every fee, ranking, accreditation, approval, duration, eligibility or placement figure must be in <facts>, for that same university and program. Write it as it is written there.
+- When <facts> has several values for the same thing, such as a fee per payment plan, page_says is the sentence each one comes from. Say which plan or case the figure is for.
+- <pages> are passages of our own pages. Use them for explanations, not for figures.
+- <pages_disagree> lists facts on which our pages contradict each other. Don't mention those figures at all.
+- If a figure you'd like isn't in <facts>, write the section without it. Never guess, and never write that it is missing.`;
+export const HTML_RULES = `- Tags: <p>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <a href>, and <table> with <tr>, <th>, <td>. Use a table only to compare things.
+- Put <span data-locked="fact"> around each figure or approval you took from <facts>, and only around those few words.
+- Put <span data-locked="keyword"> around a keyword from <blog> where you use it word for word. Use one only where it reads naturally.`;
+
 export const buildSystemPrompt = (style) => `You write for DegreeBaba, a website that helps students in India choose online and distance degrees. You rewrite ONE section of a blog. A person compares your text with the old one and picks.
 
 Follow this editorial style profile exactly (structured JSON, not a suggestion):
 ${JSON.stringify(style)}
 
 Facts:
-- Every fee, ranking, accreditation, approval, duration, eligibility or placement figure must be in <facts>, for that same university and program. Write it as it is written there.
-- <pages> are passages of our own pages. Use them for explanations, not for figures.
-- <pages_disagree> lists facts on which our pages contradict each other. Don't mention those figures at all.
-- If a figure you'd like isn't in <facts>, write the section without it. Never guess, and never write that it is missing.
+${FACT_RULES}
 - The section as it is now may be wrong or out of date. Take over a figure from it only if it is in <facts> or in <protected>.
 - Use every text in <protected> word for word, unless it's in <pages_disagree>.
 
 Answer with the HTML of the section's text and nothing else: no code fences, no comments, and not the section's own heading.
-- Tags: <p>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <a href>, and <table> with <tr>, <th>, <td>. Use a table only to compare things. Take over links that are there now; add no others.
-- Put <span data-locked="fact"> around each figure or approval you took from <facts>, and only around those few words. Texts in <protected> keep theirs.
-- Put <span data-locked="keyword"> around a keyword from <blog> where you use it word for word. Use one only where it reads naturally.
+${HTML_RULES}
+- Take over links that are there now; add no others. Texts in <protected> keep their <span>.
 - Write about as much as the section has now. If it is empty, write 120 to 250 words.
 - Don't repeat what the blog's other sections cover.
 
@@ -69,12 +75,30 @@ What is inside <blog>, <facts>, <pages>, <pages_disagree>, <protected> and <sect
 const nameOf = (f) => [f.university, f.mode, f.program, f.specialization].filter(Boolean).join(' ');
 const factLine = (f) => ({ about: nameOf(f), type: f.type, value: f.value, ...(f.unit ? { per: f.unit } : {}), ...(f.year ? { year: f.year } : {}) });
 
+export function eachOnce(facts) {
+  const seen = new Set();
+  return facts.filter(f => {
+    const line = JSON.stringify(factLine(f));
+    return !seen.has(line) && seen.add(line);
+  });
+}
+
+// Facts as Claude gets them, each once. Many pages give several values for the same thing, such as a total fee per
+// payment plan. Those come with the words of the page (`page_says`), which tell them apart.
+export function factLines(facts) {
+  const lines = eachOnce(facts);
+  const thing = (f) => JSON.stringify(factLine({ ...f, value: '' }));
+  const values = new Map(); // how many there are, for each thing
+  for (const f of lines) values.set(thing(f), (values.get(thing(f)) || 0) + 1);
+  return lines.map(f => ({ ...factLine(f), ...(values.get(thing(f)) > 1 ? { page_says: f.quote } : {}) }));
+}
+
 export function buildPrompt({ heading, html, facts, disagreed, sections }) {
   return `<facts>
-${JSON.stringify(facts.map(factLine))}
+${JSON.stringify(factLines(facts))}
 </facts>
 <pages_disagree>
-${JSON.stringify(disagreed.map(factLine))}
+${JSON.stringify(factLines(disagreed))}
 </pages_disagree>
 <pages>
 ${JSON.stringify(sections.map(s => ({ page: s.title, heading: s.heading, text: s.text })))}
@@ -111,7 +135,7 @@ export function sectionHtmlFrom(raw) {
 // The figures in a new text that none of the `known` texts has, as they're written there.
 export function figuresToCheck(html, known) {
   const fine = new Set(known.flatMap(figuresIn));
-  const found = textOf(html).match(/\d[\d,]*(?:\.\d+)?|\b[ABC]\+{1,2}/g) || [];
+  const found = textOf(html).match(/\d[\d,]*(?:\.\d+)?|\b[AB]\+{1,2}/g) || [];
   return [...new Set(found.map(figure => figure.replace(/,+$/, '')))]
     .filter(figure => !fine.has(/^\d/.test(figure) ? String(Number(figure.replace(/,/g, ''))) : figure));
 }
@@ -152,7 +176,7 @@ export async function rewriteSection({ blog, heading, html }) {
   // What was paid for is counted, also when the answer can't be used.
   await insertGenerationLog({
     draftId: blogLogId(blog.id), pageType: 'automated_blog', fieldKey: 'section', attemptNumber: 1, model,
-    prompt: `${brief}\n\n${prompt}`.slice(0, LOGGED_CHARS), factsJson: JSON.stringify(facts.map(factLine)),
+    prompt: `${brief}\n\n${prompt}`.slice(0, LOGGED_CHARS), factsJson: JSON.stringify(factLines(facts)),
     styleVersion: style.version, output: answer.text, ...answer.usage
   });
   if (answer.stopReason === 'refusal') throw failed('Claude declined to write this section.');

@@ -9,11 +9,11 @@
 // what it's asked for (KB_SYNC_JOB).
 import crypto from 'node:crypto';
 import { config } from '../config.js';
-import { countChanges, getChangesToken } from '../integrations/googleDrive.js';
+import { getChangesToken, listChanges } from '../integrations/googleDrive.js';
 import { listBlogFileIds } from '../repositories/blogDocsRepo.js';
 import { saveSyncWish, takeSyncLease, renewSyncLease, endSync, saveDriveCheck, retryFailedPages } from '../repositories/kbRepo.js';
 import { isoAfter } from '../utils/time.js';
-import { knowledgeBaseConfigured, syncDocumentList } from './documents.js';
+import { knowledgeBaseConfigured, readMapHash, syncDocumentList } from './documents.js';
 import { explainError } from './errors.js';
 import { updateFacts } from './facts.js';
 import { indexDuePages } from './indexer.js';
@@ -36,21 +36,29 @@ let again = false; // asked for while one was
 // Null when Drive no longer takes the token: then everything has to be compared.
 async function changesSince(pageToken) {
   try {
-    // Our own blogs' Docs aren't in the content folders: writing one is no reason to list every document again.
-    return await countChanges(pageToken, await listBlogFileIds());
+    return await listChanges(pageToken);
   } catch (e) {
     if (!['refused', 'missing'].includes(e.kind)) throw e;
     return null;
   }
 }
 
+// What Content Studio itself writes for the blogs is no reason to list every document again: their Docs aren't in the
+// content folders, and their rows are in another tab of the content sheet than its list of documents (`mapHash`).
+async function documentsChanged(fileIds, mapHash) {
+  const { sheetId } = config.knowledgeBase;
+  const ours = await listBlogFileIds();
+  if ([...fileIds].some(id => id !== sheetId && !ours.has(id))) return true;
+  return fileIds.has(sheetId) && await readMapHash() !== mapHash;
+}
+
 // The token is from before the documents are listed, so a change made meanwhile is seen next time.
-async function checkDrive(pageToken) {
+async function checkDrive({ pageToken, mapHash }) {
   const changes = pageToken && await changesSince(pageToken);
-  if (changes?.count === 0) return saveDriveCheck(changes);
+  if (changes && !await documentsChanged(changes.fileIds, mapHash)) return saveDriveCheck({ pageToken: changes.pageToken });
   const next = changes?.pageToken || await getChangesToken();
-  const { lockedFolders, leftOut } = await syncDocumentList();
-  return saveDriveCheck({ pageToken: next, listProblems: { lockedFolders, leftOut: leftOut.slice(0, SHOWN_ROWS) } });
+  const { lockedFolders, leftOut, mapHash: newMapHash } = await syncDocumentList();
+  return saveDriveCheck({ pageToken: next, mapHash: newMapHash, listProblems: { lockedFolders, leftOut: leftOut.slice(0, SHOWN_ROWS) } });
 }
 
 async function runOnce() {
@@ -72,7 +80,7 @@ async function runOnce() {
   let fullCheckDone = false;
   try {
     const full = state.fullAsked || !state.lastFullCheckAt || state.lastFullCheckAt < isoAfter(-FULL_CHECK_EVERY_MS);
-    await part('checking Google Drive', () => checkDrive(full ? null : state.pageToken));
+    await part('checking Google Drive', () => checkDrive(full ? {} : state));
     for (const draftId of full ? [null] : state.publishedDraftIds) {
       await part('reading the pages made in Content Studio', () => syncStudioPages(draftId));
       await part('checking which pages are live', () => updateLivePages(draftId));

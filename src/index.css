@@ -164,6 +164,9 @@ body {
 /* Protected facts and keywords. Readers don't see them marked. */
 [data-locked] { background: #EFF8FF; color: #1849A9; border-bottom: 1.5px solid #84CAFF; border-radius: 4px; padding: 0 3px; }
 .blog-preview [data-locked] { background: none; color: inherit; border: 0; padding: 0; }
+/* Where Content Studio suggests a link. */
+.suggested-link { border-bottom: 1.5px dashed var(--color-orange); }
+.blog-preview .suggested-link { border: 0; }
 
 /* Hide scrollbars for iframe or clean UI if needed */
 .no-scrollbar::-webkit-scrollbar {

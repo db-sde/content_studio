@@ -27,7 +27,12 @@ const SAFE_ENV = {
   KB_FOLDERS: '',
   KB_SYNC_JOB: '',
   BLOGS_FOLDER_ID: '',
+  // Switched on, so that what they do is tested. The tests that need them off change `config` instead.
+  BLOG_DRAFTING: 'true',
+  BLOG_SHEET_ROWS: 'true',
   GEMINI_API_KEY: '',
+  DATAFORSEO_LOGIN: '',
+  DATAFORSEO_PASSWORD: '',
   GOOGLE_APPLICATION_CREDENTIALS: '',
   CLOUDINARY_URL: '',
   CLOUDINARY_CLOUD_NAME: '',

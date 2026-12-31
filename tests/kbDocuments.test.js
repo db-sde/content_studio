@@ -13,7 +13,7 @@ import { FOLDER, SHORTCUT, WORD_FILES, __setGoogleForTests } from '../server/int
 import { listUniversities, listAllPrograms } from '../server/repositories/universitiesRepo.js';
 import { labelDocument, readCourse } from '../server/kb/tagging.js';
 import { cleanMarkdown } from '../server/kb/sections.js';
-import { syncDocumentList, readDocument, readMap, knowledgeBaseConfigured } from '../server/kb/documents.js';
+import { syncDocumentList, readDocument, readMap, readMapHash, knowledgeBaseConfigured } from '../server/kb/documents.js';
 
 let t, google, lists;
 before(async () => {
@@ -119,7 +119,7 @@ test('documents come from the sheet and from the folders inside the content fold
   const result = await syncDocumentList();
   assert.deepEqual(result, {
     total: 5, byType: { course: 2, specialization: 1, blog: 2 }, added: 5, changed: 0, removed: 0,
-    unopened: 0, skipped: 0, unlabelled: 0, lockedFolders: [], leftOut: []
+    unopened: 0, skipped: 0, unlabelled: 0, lockedFolders: [], leftOut: [], mapHash: await readMapHash()
   });
   const saved = await pages();
   assert.deepEqual(Object.keys(saved).sort(), ['amity-bba', 'blog-1', 'blog-2', 'nmims-mba', 'outside']);

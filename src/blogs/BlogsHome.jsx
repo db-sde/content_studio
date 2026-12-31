@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { KnowledgeBasePanel } from '../screens/KnowledgeBasePanel';
+import { DRAFTING_STAGES } from '../config/blogs';
 import { getBlog } from '../services/blogsClient';
 import { useToast } from '../context/ToastContext';
 import { AddTopic } from './AddTopic';
 import { BlogEditor } from './BlogEditor';
 import { Board } from './Board';
+import { DraftingPage } from './DraftingPage';
 import { TopicPage } from './TopicPage';
 import { link } from './styles';
 
@@ -13,10 +15,12 @@ const MOVED = {
   reject_topic: 'Topic rejected. It stays in the list of rejected topics.',
   send_to_admin: 'Sent to the Admin.',
   send_back: 'Sent back to the Senior, with your note.',
+  redraft: 'Content Studio writes it again, with your note.',
   pull: 'The Google Doc\'s version is in Content Studio now.'
 };
 
-// One blog: its topic page until someone writes it, then the editor.
+// One blog: its topic page until it's written, a page that says how far it is while Content Studio writes it, then the
+// editor.
 function BlogScreen({ id, role, onBack }) {
   const [blog, setBlog] = useState(null);
   const [error, setError] = useState('');
@@ -34,9 +38,10 @@ function BlogScreen({ id, role, onBack }) {
   const show = useCallback((next) => { setBlog(next); setOpened(n => n + 1); }, []);
   const reload = () => getBlog(id).then(show).catch(e => toast.error(e.message));
   const moved = (next, action) => {
-    if (MOVED[action]) toast.success(MOVED[action]);
+    const nowDrafted = action === 'approve_topic' && next.autoDrafts;
+    if (MOVED[action]) toast.success(nowDrafted ? 'Topic approved. Content Studio writes the draft.' : MOVED[action]);
     // Whoever has it next takes over: back to the board.
-    if (['reject_topic', 'send_to_admin', 'send_back'].includes(action)) onBack();
+    if (nowDrafted || ['reject_topic', 'redraft', 'send_to_admin', 'send_back'].includes(action)) onBack();
     else show(next);
   };
 
@@ -49,6 +54,7 @@ function BlogScreen({ id, role, onBack }) {
     );
   }
   const page = { blog, role, onBack, onMoved: moved, onReload: reload };
+  if (DRAFTING_STAGES.includes(blog.stage)) return <DraftingPage key={opened} {...page} />;
   return ['topic_suggested', 'topic_approved', 'rejected'].includes(blog.stage) ? <TopicPage key={opened} {...page} /> : <BlogEditor key={opened} {...page} />;
 }
 

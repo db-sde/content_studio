@@ -4,6 +4,7 @@
 // specialization and category page with its university and program. The content folders hold the
 // documents themselves, blogs and pages newer than the sheet included. Every document ends up in
 // kb_pages: to be read, or with the reason it can't be.
+import crypto from 'node:crypto';
 import { config } from '../config.js';
 import {
   GoogleError, DOC, FOLDER, SHORTCUT, WORD_FILES, getFile, listFolder, readSheet, exportMarkdown
@@ -31,9 +32,9 @@ function assertConfigured() {
   }
 }
 
-async function readMapTab(sheetId) {
+async function readMapTab() {
   try {
-    return readMap(await readSheet(sheetId, `'${MAP_TAB}'!A:Z`));
+    return readMap(await readSheet(config.knowledgeBase.sheetId, `'${MAP_TAB}'!A:Z`));
   } catch (e) {
     if (e.kind === 'missing') throw new GoogleError('Content Studio can\'t open the content sheet: it was deleted, or it isn\'t shared with Content Studio\'s Google login.', 'missing');
     throw e;
@@ -54,6 +55,10 @@ export function readMap(values) {
   if (!rows.length) throw new KnowledgeBaseError(`The content sheet's "${MAP_TAB}" tab is empty.`, 'sheet');
   return rows;
 }
+
+// A fingerprint of the sheet's list: the rest of the sheet can change without it.
+const hashOf = (rows) => crypto.createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+export const readMapHash = async () => hashOf(await readMapTab());
 
 const WORD_FILE = 'It\'s a Word file, not a Google Doc. Open it in Google Drive and choose File > Save as Google Docs.';
 
@@ -120,12 +125,13 @@ async function lookUp({ fileId, title }) {
 //   unopened, skipped, unlabelled: how many can't be opened, aren't pages, or have a label problem
 //   lockedFolders: [{ pageType, id }]
 //   leftOut: [{ title, reason }] - rows that can't be saved at all
+//   mapHash: what readMapHash gives while the sheet's list stays the same
 // }
 export async function syncDocumentList() {
   assertConfigured();
-  const { sheetId, folders } = config.knowledgeBase;
+  const { folders } = config.knowledgeBase;
   const [rows, universities, programs] = await Promise.all([
-    readMapTab(sheetId), listUniversities(), listAllPrograms()
+    readMapTab(), listUniversities(), listAllPrograms()
   ]);
   const { found, shortcuts, lockedFolders } = await listFolderDocuments(folders);
 
@@ -174,7 +180,7 @@ export async function syncDocumentList() {
     unopened: count(d => d.status === 'failed'),
     skipped: count(d => d.status === 'skipped'),
     unlabelled: count(d => d.labelProblem),
-    lockedFolders, leftOut
+    lockedFolders, leftOut, mapHash: hashOf(rows)
   };
 }
 

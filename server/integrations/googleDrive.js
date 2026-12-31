@@ -2,7 +2,8 @@
 //
 // It signs in as a service account - a Google login for programs, not a person's - that sees only the
 // folders and the sheet shared with it, and it asks Google for read-only permission: nothing here can
-// change, share or delete a document. What writes the blogs' own Docs is in googleDocs.js.
+// change, share or delete a document. What writes the blogs' own Docs is in googleDocs.js,
+// and their rows in the content sheet in googleSheets.js.
 import { config } from '../config.js';
 import { withRetries } from '../utils/retry.js';
 
@@ -142,10 +143,9 @@ export async function getChangesToken() {
   return startPageToken;
 }
 
-// How many changes there have been since a token, and the token to go on from next time. Changes to the files in
-// `ignored` (a Set of ids) don't count.
-export async function countChanges(pageToken, ignored = new Set()) {
-  let count = 0;
+// The ids of the files that changed since a token (a Set), and the token to go on from next time.
+export async function listChanges(pageToken) {
+  const fileIds = new Set();
   let next = pageToken;
   for (;;) {
     const page = await get(drive('changes', {
@@ -156,8 +156,8 @@ export async function countChanges(pageToken, ignored = new Set()) {
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true'
     }));
-    count += (page.changes || []).filter(change => !ignored.has(change.fileId)).length;
-    if (!page.nextPageToken) return { count, pageToken: page.newStartPageToken || next };
+    for (const change of page.changes || []) fileIds.add(change.fileId);
+    if (!page.nextPageToken) return { fileIds, pageToken: page.newStartPageToken || next };
     next = page.nextPageToken;
   }
 }

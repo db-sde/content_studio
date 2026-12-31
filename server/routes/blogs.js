@@ -2,12 +2,20 @@ import { Router } from 'express';
 import { asyncRoute } from '../middleware/errorHandler.js';
 import { requireRole } from '../middleware/auth.js';
 import { rateLimit } from '../middleware/rateLimit.js';
+import { config } from '../config.js';
 import { requireAiBudget } from '../ai/budget.js';
-import { rewriteSection } from '../ai/blogSection.js';
+import { startFactCheck } from '../ai/blogFactCheck.js';
+import { startLinkSearch } from '../ai/blogLinks.js';
+import { rewriteSection, textOf } from '../ai/blogSection.js';
 import { computeCostUsdForUsage, usdToInr } from '../ai/pricing.js';
 import { getGenerationUsageForDraft } from '../repositories/generationLogsRepo.js';
+import { getCheck } from '../repositories/blogChecksRepo.js';
+import { getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
 import { BLOG_FIELDS, addTopic, blogLogId, getBlog, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
 import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
+import { getDrafting, getFinishedSteps, getTextBefore, sendBackToDrafting, tryDraftingAgain } from '../repositories/blogDraftingRepo.js';
+import { briefOf } from '../blogDrafting/google.js';
+import { draftSoFar } from '../blogDrafting/steps.js';
 import { protectAgain, sentHashOf } from '../blogDocs/content.js';
 import { BLOG_ACTIONS, KEYWORD_ROLES, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
@@ -16,6 +24,13 @@ import { cleanBlogHtml } from '../utils/blogHtml.js';
 // Seniors and the Admin may open a blog.
 export const blogsRouter = Router();
 const editorsOnly = requireRole('senior', 'admin');
+
+// What Content Studio does by itself with a blog: writing it, checking its facts and suggesting links (BLOG_DRAFTING).
+const switchedOff = () => fail(409, 'Content Studio\'s own drafts and checks are switched off at the moment.');
+const whenDraftingIsOn = (req, res, next) => next(config.blogs.drafting ? undefined : switchedOff());
+
+// The stages at which people work on a blog's text.
+const WRITTEN = ['senior_review', 'admin_review'];
 
 const MAX_KEYWORDS = 30;
 const MAX_QUESTIONS = 30;
@@ -105,13 +120,19 @@ async function docStatus(id) {
     syncedVersion: doc.synced_version,
     syncedAt: doc.synced_at,
     problem: doc.problem,
+    sheetProblem: doc.sheet_problem,
     changed: doc.drive_hash ? { key: doc.drive_hash, at: doc.drive_changed_at, by: doc.drive_changed_by } : null
   };
 }
 
+const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'outline']));
+const costOf = async (id) => usdToInr(computeCostUsdForUsage(await getGenerationUsageForDraft(blogLogId(id))));
+
 async function blogWithNotes(id) {
-  const [blog, notes, usage, doc] = await Promise.all([loadBlog(String(id)), listBlogNotes(id), getGenerationUsageForDraft(blogLogId(id)), docStatus(id)]);
-  return { ...blog, notes, doc, costInr: usdToInr(computeCostUsdForUsage(usage)) };
+  const [blog, notes, costInr, doc, drafting, brief, before, factCheck, links] = await Promise.all([
+    loadBlog(String(id)), listBlogNotes(id), costOf(id), docStatus(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id)
+  ]);
+  return { ...blog, autoDrafts: config.blogs.drafting, notes, doc, drafting, brief, before, factCheck, links, costInr };
 }
 
 const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
@@ -127,7 +148,7 @@ blogsRouter.get('/', asyncRoute(async (req, res) => {
   const { blogs, usage } = await listBlogs(startOfMonth());
   const costInr = (rows) => usdToInr(computeCostUsdForUsage(rows));
   res.json({
-    blogs: blogs.map(blog => ({ ...blog, costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
+    blogs: blogs.map(blog => ({ ...blog, autoDrafts: config.blogs.drafting, costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
     costThisMonthInr: costInr(usage.filter(row => row.this_month))
   });
 }));
@@ -160,7 +181,7 @@ blogsRouter.put('/:id', editorsOnly, asyncRoute(async (req, res) => {
   if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
   const changes = readChanges(Object(input), blog);
   if (!Object.keys(changes).length) {
-    res.json({ version: blog.version, updated_at: blog.updated_at });
+    res.json({ version: blog.version, updated_at: blog.updated_at, text_key: blog.text_key });
     return;
   }
   if (mayBeSentAgain) throw changedElsewhere(blog);
@@ -184,16 +205,91 @@ blogsRouter.post(
   asyncRoute(async (req, res) => {
     const blog = await loadBlog(req.params.id);
     if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
-    if (!['senior_review', 'admin_review'].includes(blog.stage)) throw fail(409, 'This blog isn\'t being written yet.');
+    if (!WRITTEN.includes(blog.stage)) throw fail(409, 'This blog isn\'t being written yet.');
     const html = req.body?.html ?? '';
     if (typeof html !== 'string' || html.length > MAX_SECTION) throw fail(400, 'This section is too long to rewrite in one go. Split it with a main heading (H2).');
     res.json(await rewriteSection({ blog, heading: oneLine(req.body?.heading).slice(0, 300), html: cleanBlogHtml(html) }));
   })
 );
 
+// The blog, when this person may have the text checked that they see: `version` is that one.
+async function blogToCheck(req) {
+  const blog = await loadBlog(req.params.id);
+  if (req.body?.version !== blog.version) throw changedElsewhere(blog);
+  if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
+  if (!WRITTEN.includes(blog.stage)) throw fail(409, 'This blog isn\'t being written yet.');
+  if (!textOf(blog.body)) throw fail(409, 'There\'s no text to check yet.');
+  return blog;
+}
+
+// "Check again": compares every figure with our facts, once more. It goes on after this has answered: the page then asks
+// how it went, every few seconds.
+blogsRouter.post(
+  '/:id/fact-check',
+  editorsOnly,
+  whenDraftingIsOn,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 10, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    const blog = await blogToCheck(req);
+    await startFactCheck(blog);
+    res.status(202).json({ check: await getCheck(blog.id, 'facts') });
+  })
+);
+blogsRouter.get('/:id/fact-check', editorsOnly, asyncRoute(async (req, res) => {
+  const { id } = await loadBlog(req.params.id);
+  const [check, costInr] = await Promise.all([getCheck(id, 'facts'), costOf(id)]);
+  res.json({ check, costInr });
+}));
+
+// "Suggest links": looks for live pages of ours to link to, in the same way.
+blogsRouter.post(
+  '/:id/links',
+  editorsOnly,
+  whenDraftingIsOn,
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 10, keyFn: (req) => req.currentUser.id }),
+  requireAiBudget,
+  asyncRoute(async (req, res) => {
+    const blog = await blogToCheck(req);
+    await startLinkSearch(blog);
+    res.status(202).json({ check: await getLinks(blog.id) });
+  })
+);
+blogsRouter.get('/:id/links', editorsOnly, asyncRoute(async (req, res) => {
+  const { id } = await loadBlog(req.params.id);
+  const [check, costInr] = await Promise.all([getLinks(id), costOf(id)]);
+  res.json({ check, costInr });
+}));
+// Drops a suggested link, or takes that back. An accepted one is saved with the text, like any other link.
+blogsRouter.put('/:id/links/dropped', editorsOnly, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  if (!mayEditBlog(req.currentUser.role, blog.stage)) throw fail(403, 'You can only read this blog at the moment.');
+  const { url, dropped } = req.body || {};
+  if (typeof dropped !== 'boolean') throw fail(400, 'dropped must be true or false');
+  if (!(await getLinks(blog.id))?.result?.links.some(link => link.url === url)) throw fail(404, 'This link isn\'t suggested any more.');
+  await setLinkDropped(blog.id, url, dropped);
+  res.json({ check: await getLinks(blog.id) });
+}));
+
 // The Google Doc, for the open blog: asked every minute.
 blogsRouter.get('/:id/doc', editorsOnly, asyncRoute(async (req, res) => {
   res.json({ doc: /^\d{1,9}$/.test(req.params.id) ? await docStatus(Number(req.params.id)) : null });
+}));
+
+// How far Content Studio is with the draft, and the draft's brief, for the open blog: asked every minute. `drafting` is null
+// when a person has the blog.
+blogsRouter.get('/:id/drafting', editorsOnly, asyncRoute(async (req, res) => {
+  const id = /^\d{1,9}$/.test(req.params.id) ? Number(req.params.id) : 0;
+  const [drafting, brief] = await Promise.all([getDrafting(id), loadBrief(id)]);
+  res.json({ drafting, brief });
+}));
+
+// "Try again", after a problem. The job at Google does it at its next run.
+blogsRouter.post('/:id/drafting/try-again', editorsOnly, whenDraftingIsOn, asyncRoute(async (req, res) => {
+  const blog = await loadBlog(req.params.id);
+  // Someone else may have pressed it a moment ago: then it's what they wanted, too.
+  await tryDraftingAgain(blog.id);
+  res.json({ drafting: await getDrafting(blog.id) });
 }));
 
 // What someone wrote in the Google Doc, as changes to the blog: { changes, pictures, key }.
@@ -252,18 +348,34 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
   const blog = await loadBlog(req.params.id);
   if (version !== blog.version) throw changedElsewhere(blog);
   if (!mayDo(action, req.currentUser.role, blog.stage)) throw fail(403, 'This blog can\'t be moved like that at the moment.');
+  if (action === 'redraft' && !config.blogs.drafting) throw switchedOff();
+  if (spec.whenStopped) {
+    // While the drafts are switched off, nothing goes on by itself: only a run that's still under way keeps the blog.
+    const { doing, problem } = await getDrafting(blog.id) || {};
+    if (config.blogs.drafting ? !problem : doing) throw fail(409, 'Content Studio is writing this blog at the moment.');
+  }
   const message = String(req.body.message ?? '').trim().slice(0, MAX_MESSAGE);
   if (spec.needsMessage && !message) throw fail(400, 'Write why first.');
   const missing = missingIn(blog, action);
   if (missing.length) throw fail(409, `Still missing: ${listOf(missing)}.`);
 
+  if (action === 'redraft') {
+    const sent = await sendBackToDrafting(blog.id, { version: blog.version, note: message, by: req.currentUser.name, userId: req.currentUser.id });
+    if (sent === 'doc') throw fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
+    if (sent === 'blog') throw changedElsewhere(await loadBlog(req.params.id));
+    res.json({ blog: await blogWithNotes(blog.id) });
+    return;
+  }
+
   // A blog belongs to the Senior who approved its topic, then to whoever writes it. One the Admin approved is for
   // any Senior until then.
-  const takesIt = action === 'start_writing' || (action === 'approve_topic' && req.currentUser.role === 'senior');
+  const takesIt = ['start_writing', 'take_over'].includes(action) || (action === 'approve_topic' && req.currentUser.role === 'senior');
   const moved = await moveBlog(blog.id, {
     version: blog.version,
-    from: spec.from,
+    from: blog.stage,
     to: spec.to,
+    whenIdle: !!spec.whenStopped,
+    changes: action === 'take_over' ? draftSoFar({ blog, done: await getFinishedSteps(blog.id) }) : {},
     userId: req.currentUser.id,
     seniorId: takesIt ? req.currentUser.id : null,
     rejectionReason: action === 'reject_topic' ? message : '',

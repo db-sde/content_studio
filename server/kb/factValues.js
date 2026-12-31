@@ -4,10 +4,12 @@
 const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const TIMES = { lakh: 1e5, lac: 1e5, l: 1e5, crore: 1e7, cr: 1e7, k: 1e3 };
 
-// Lower case, with plain digits: "Two years", "Rs 1,79,000" -> "2 years", "rs 179000".
-const withDigits = (text) => String(text ?? '').normalize('NFKC').toLowerCase()
+// Lower case, without the commas in numbers: "Two years for Rs 1,79,000" -> "two years for rs 179000".
+const plainNumbers = (text) => String(text ?? '').normalize('NFKC').toLowerCase()
   .replace(/[–—−]/g, '-')
-  .replace(/(\d),(?=\d{2,3}(?!\d))/g, '$1')
+  .replace(/(\d),(?=\d{2,3}(?!\d))/g, '$1');
+// The same with plain digits: "2 years for rs 179000".
+const withDigits = (text) => plainNumbers(text)
   .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten)\b/g, word => NUMBER_WORDS[word]);
 
 const inOrder = (numbers) => [...new Set(numbers)].sort((a, b) => a - b).join('-');
@@ -66,8 +68,28 @@ export const sameSentence = (a, b) => {
 
 export const figuresIn = (text) => [
   ...(withDigits(text).match(/\d+(?:\.\d+)?/g) || []).map(n => String(Number(n))),
-  ...(String(text ?? '').match(/\b[ABC]\+{1,2}/g) || [])
+  ...(String(text ?? '').match(/\b[AB]\+{1,2}/g) || [])
 ];
+
+// Every figure in a text, with what it comes to: "1.96 lakh for two years, A++" -> [{ number: '1.96', means: '196000' },
+// { number: '2', means: '24 months' }, { number: 'A++', means: 'A++' }]. A number in words only counts with a unit.
+const UNIT = 'lakh|lac|crore|cr|k|l|year|yr|semester|month';
+const NUMBER = `\\d+(?:\\.\\d+)?|\\b(?:${Object.keys(NUMBER_WORDS).join('|')})(?=[\\s-]*(?:${UNIT})s?\\b)`;
+const FIGURE = new RegExp(`(${NUMBER})(?:[\\s-]*(${UNIT})s?(?![a-z]))?`, 'g');
+export const figuresWithUnits = (text) => [
+  ...[...plainNumbers(text).matchAll(FIGURE)].map(([, written, unit]) => {
+    const n = NUMBER_WORDS[written] || Number(written);
+    const means = MONTHS[unit] ? `${n * MONTHS[unit]} months` : String(TIMES[unit] ? Math.round(n * TIMES[unit]) : n);
+    return { number: String(n), means };
+  }),
+  ...(String(text ?? '').match(/\b[AB]\+{1,2}/g) || []).map(grade => ({ number: grade, means: grade }))
+];
+
+// Whether facts have all of a text's figures, however they're written there.
+export function haveFigures(facts, text) {
+  const known = new Set(facts.flatMap(f => figuresWithUnits(`${f.value} ${f.year || ''}`)).flatMap(f => [f.number, f.means]));
+  return figuresWithUnits(text).every(f => known.has(f.means));
+}
 
 // "Approved" and "Online" aren't figures that can be looked up in their sentence, so the sentence has to say what
 // they're about: "Mode: Online" is how the course is taught, not how its exams are taken.

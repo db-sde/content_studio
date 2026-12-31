@@ -1,0 +1,79 @@
+// What Content Studio does with a blog after its topic is approved, in order. One entry per stage (src/config/blogs.js):
+//   stage, next    the stage it's for, and the one the blog goes to when all its steps are done
+//   steps          ({ blog, done }) => the steps: [{ name, doing, run }]. It's asked again after each one, since the
+//                  outline decides how many sections there are. `done`: what each finished step gave, by its name.
+//                    name    never changes: a finished step is found by it
+//                    doing   what the board says meanwhile: "Writing, 3 of 7"
+//                    run     () => what the step gives, as plain data: it's stored
+//   changes        ({ blog, done }) => what goes in the blog at the end
+//   checks         ({ done }) => what the checks of it found, by kind (repositories/blogChecksRepo.js)
+//
+// `done.before` is there when a Senior sent the blog back to be written again: { note, title, body, faq, ... }, what
+// should change and the blog as it was (blogDraftingRepo.js).
+import { partsOf, writeOutline, writePart, writeRest } from '../ai/blogDraft.js';
+import { checkFacts } from '../ai/blogFactCheck.js';
+import { suggestLinks } from '../ai/blogLinks.js';
+import { dataForSeoConfigured } from '../integrations/dataForSeo.js';
+import { freeSlug } from '../repositories/blogsRepo.js';
+import { cleanBlogHtml } from '../utils/blogHtml.js';
+import { lookAtGoogle } from './google.js';
+import { lookUp, questionsFor } from './material.js';
+
+const escaped = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// A part that had figures nobody knows is written once more, as a step of its own: the first one is paid for.
+const partName = (i) => `part ${i}`;
+const againName = (i) => `part ${i} again`;
+const textOfPart = (done, i) => (done[againName(i)] || done[partName(i)])?.html || '';
+
+const bodyOf = (done) => cleanBlogHtml(partsOf(done.outline).map((part, i) => (
+  `${part.heading ? `<h2>${escaped(part.heading)}</h2>` : ''}${textOfPart(done, i)}`
+)).join(''));
+
+function draftingSteps({ blog, done }) {
+  const { before, google, research, outline, material } = done;
+  const steps = [
+    // Not once there's an outline: it would come too late.
+    ...(dataForSeoConfigured() && !outline ? [{ name: 'google', doing: 'Looking at Google\'s top 10', run: () => lookAtGoogle(blog) }] : []),
+    { name: 'research', doing: 'Looking up our own facts', run: () => lookUp(questionsFor(blog, { note: before?.note })) },
+    { name: 'outline', doing: 'Making the outline', run: () => writeOutline({ blog, google, material: research, before }) },
+    { name: 'material', doing: 'Looking up facts for each section', run: () => lookUp(questionsFor(blog, { outline, note: before?.note })) }
+  ];
+  if (!outline) return steps;
+
+  const parts = partsOf(outline);
+  parts.forEach((part, i) => {
+    const doing = `Writing, ${i + 1} of ${parts.length}`;
+    const write = (wrong) => writePart({
+      blog, outline, material, before, part, wrong, written: parts.slice(0, i).map((p, at) => ({ heading: p.heading, html: textOfPart(done, at) }))
+    });
+    const first = done[partName(i)];
+    steps.push({ name: partName(i), doing, run: () => write(null) });
+    if (first?.figuresToCheck.length) steps.push({ name: againName(i), doing, run: () => write(first) });
+  });
+  steps.push({ name: 'rest', doing: 'Writing the FAQ and SEO details', run: () => writeRest({ blog, google, outline, material, before, body: bodyOf(done) }) });
+  return steps;
+}
+
+async function finishedDraft({ blog, done }) {
+  const { slug, ...rest } = done.rest;
+  // A blog that's written again keeps its web address.
+  return { title: done.outline.title, body: bodyOf(done), ...rest, ...(blog.slug ? {} : { slug: await freeSlug(slug, blog.id) }) };
+}
+
+// For a person who takes over a draft that Content Studio couldn't finish: what's written so far, with the headings of what
+// isn't. Nothing when the blog had a text already.
+export const draftSoFar = ({ blog, done }) => (blog.body || !done.outline ? {} : { title: done.outline.title, body: bodyOf(done) });
+
+export const DRAFTING = [
+  { stage: 'drafting', next: 'checks', steps: draftingSteps, changes: finishedDraft },
+  {
+    stage: 'checks', next: 'senior_review',
+    steps: ({ blog }) => [
+      { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog }) },
+      { name: 'links', doing: 'Looking for pages to link to', run: () => suggestLinks({ blog }) }
+    ],
+    changes: () => ({}),
+    checks: ({ done }) => ({ facts: done.facts, links: done.links })
+  }
+];

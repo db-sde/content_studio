@@ -19,6 +19,9 @@ export function __setClientForTests(fake) {
   client = fake;
 }
 
+// Whether Claude, or the way there, is the reason for an error, rather than a fault of ours.
+export const isClaudeError = (e) => e instanceof Anthropic.AnthropicError;
+
 // Prompt caching. `cachedPrefix` is the part of the user message that many calls share word for
 // word - a page's facts, the same for every field on that page. When it is given, the system prompt
 // and the prefix are each marked as a cache breakpoint and `prompt` (this call's own instructions)
@@ -52,7 +55,9 @@ function usageFrom(response) {
 }
 
 // `effort` (low to max) is how much the newer models think; they don't take a temperature. `maxRetries`: how often the
-// SDK may send a failed request again (its default is 2, each with the full `timeoutMs`).
+// SDK may send a failed request again (its default is 2, each with the full `timeoutMs`). `schema`: the answer is JSON
+// that follows it. `stream`: for long answers. It comes in while it's written, so that no connection sits idle for
+// minutes and gets closed on the way; `timeoutMs` is then for all of it. The answer is the same.
 //
 // `temperature` is optional. Some newer models accept only their default sampling and answer a
 // request that sets it with a 400; then the call is repeated once without it (a refused request isn't
@@ -60,20 +65,27 @@ function usageFrom(response) {
 const modelsWithoutTemperature = new Set();
 const temperatureRefused = (e) => e?.status === 400 && /temperature/i.test(String(e?.message || e?.error?.error?.message || ''));
 
-export async function complete({ system, cachedPrefix = null, prompt, maxTokens = 1024, timeoutMs = 30000, model, temperature, effort, maxRetries }) {
+export async function complete({ system, cachedPrefix = null, prompt, maxTokens = 1024, timeoutMs = 30000, model, temperature, effort, maxRetries, schema, stream = false }) {
   const anthropic = getClient();
   const useModel = model || config.anthropicModel;
-  const body = { model: useModel, max_tokens: maxTokens, ...requestBody({ system, cachedPrefix, prompt }), ...(effort ? { output_config: { effort } } : {}) };
+  const outputConfig = { ...(effort ? { effort } : {}), ...(schema ? { format: { type: 'json_schema', schema } } : {}) };
+  const body = {
+    model: useModel, max_tokens: maxTokens, ...requestBody({ system, cachedPrefix, prompt }),
+    ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {})
+  };
   const options = { timeout: timeoutMs, ...(maxRetries === undefined ? {} : { maxRetries }) };
+  const send = (request) => (stream
+    ? anthropic.messages.stream(request, { ...options, signal: AbortSignal.timeout(timeoutMs) }).finalMessage()
+    : anthropic.messages.create(request, options));
   const withTemperature = temperature !== undefined && !modelsWithoutTemperature.has(useModel);
 
   let response;
   try {
-    response = await anthropic.messages.create(withTemperature ? { ...body, temperature } : body, options);
+    response = await send(withTemperature ? { ...body, temperature } : body);
   } catch (e) {
     if (!withTemperature || !temperatureRefused(e)) throw e;
     modelsWithoutTemperature.add(useModel);
-    response = await anthropic.messages.create(body, options);
+    response = await send(body);
   }
 
   // stopReason 'max_tokens' means the text (if any) was cut off - see writer.generateField.

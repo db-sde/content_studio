@@ -1,8 +1,8 @@
 // Writes the automated blogs' own folders and Google Docs (server/blogDocs/sync.js), and reads those Docs back.
 //
 // This asks Google for permission to change files. Which files that can be is decided by what's shared with the
-// login: it's a Content manager of the "Automated blogs" shared drive only, and a Viewer of the content folders and
-// the content sheet. Nothing here deletes or shares anything.
+// login: it's a Content manager of the "Automated blogs" shared drive only, and a Viewer of the content folders. (It's an
+// Editor of the content sheet, for googleSheets.js.) Nothing here deletes or shares anything.
 import crypto from 'node:crypto';
 import { config } from '../config.js';
 import { DOC, FOLDER, callGoogle, drive } from './googleDrive.js';

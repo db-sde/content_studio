@@ -1,4 +1,4 @@
-// How the Knowledge base screen names and groups facts. Pure, so it's unit-tested (tests/frontend.test.js).
+// How the Knowledge base screen, and a blog's fact check, name facts and group them. Pure, so it's unit-tested (tests/frontend.test.js).
 
 const NAMES = {
   fee: 'fee', duration: 'duration', eligibility: 'eligibility', naac: 'NAAC grade', ugc_deb: 'UGC-DEB approval',
@@ -11,7 +11,7 @@ const NAMES_WITH_UNIT = {
 };
 
 // "Amity University Online MBA in Finance total fee"
-function nameOf({ university, mode, program, type, unit }, specialization) {
+export function factName({ university, mode, program, type, unit }, specialization = null) {
   const words = [university];
   if (program) {
     if (mode === 'distance') words.push('Distance');
@@ -33,6 +33,6 @@ export function groupFacts(facts) {
   return [...rows.values()].map(row => {
     const [first, ...others] = row.facts;
     const sameProgram = others.every(f => f.specialization === first.specialization);
-    return { ...row, name: nameOf(first, sameProgram ? first.specialization : null) };
+    return { ...row, name: factName(first, sameProgram ? first.specialization : null) };
   });
 }

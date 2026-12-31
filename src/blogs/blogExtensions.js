@@ -1,9 +1,10 @@
-import { Mark } from '@tiptap/react';
+import { Extension, Mark } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import { TableKit } from '@tiptap/extension-table';
 import { Plugin } from '@tiptap/pm/state';
 import { brokenBy } from './lockedParts.js';
+import { suggestedLinksPlugin } from './suggestedLinks.js';
 
 // What a blog's text can hold. The server keeps exactly the same (server/utils/blogHtml.js).
 
@@ -37,6 +38,9 @@ const Locked = Mark.create({
   }
 });
 
+// Shows the suggested links in the text. They aren't part of it until someone accepts them.
+const SuggestedLinks = Extension.create({ name: 'suggestedLinks', addProseMirrorPlugins: () => [suggestedLinksPlugin()] });
+
 export const blogExtensions = [
   StarterKit.configure({
     heading: { levels: [2, 3] },
@@ -45,7 +49,8 @@ export const blogExtensions = [
   }),
   TableKit.configure({ table: { resizable: false } }),
   Placeholder.configure({ placeholder: 'Write the blog here, or paste it in.' }),
-  Locked
+  Locked,
+  SuggestedLinks
 ];
 
 // The editor keeps an empty line at the end to type on, after a list or a table. It isn't part of the blog, so it's

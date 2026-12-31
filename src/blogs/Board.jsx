@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { BLOG_STAGES, BLOG_STEPS, mayWorkOnBlogs } from '../config/blogs';
-import { listBlogs } from '../services/blogsClient';
+import { BLOG_STAGES, BLOG_STEPS, DRAFTING_STAGES, mayWorkOnBlogs } from '../config/blogs';
+import { listBlogs, tryDraftingAgain } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { useActivePolling, LIST_POLL_INTERVAL_MS } from '../utils/useActivePolling';
-import { BOARD_TABS, waitsForUser, withWhom } from './boardRules';
+import { BOARD_TABS, draftingLine, factsLine, waitsForUser, withWhom } from './boardRules';
 import { card, input, link, primaryButton, rupees, secondaryButton, td, th } from './styles';
 
 function Figure({ label, value, children }) {
@@ -46,6 +46,15 @@ export function Board({ user, today, onOpen, onAdd }) {
     }
   };
   useActivePolling(refresh, LIST_POLL_INTERVAL_MS);
+  const tryAgain = async (blog) => {
+    try {
+      await tryDraftingAgain(blog.id);
+    } catch (e) {
+      setError(e.message);
+      return;
+    }
+    await refresh();
+  };
 
   const mayOpen = mayWorkOnBlogs(user.role);
   const blogs = data?.blogs || [];
@@ -90,9 +99,9 @@ export function Board({ user, today, onOpen, onAdd }) {
                   <li key={blog.id} className="flex flex-wrap items-center gap-4 px-5 py-3 border-t border-border text-xs">
                     <div className="flex-1 min-w-64">
                       <p className="font-semibold text-navy">{blog.name}</p>
-                      <p className="text-muted mt-0.5">{BLOG_STAGES[blog.stage].label} · last changed by {blog.updated_by_name}, {timeAgo(blog.updated_at)}</p>
+                      <p className="text-muted mt-0.5">{BLOG_STAGES[blog.stage].label} · {blog.draft_stopped ? blog.draft_problem : `last changed by ${blog.updated_by_name}, ${timeAgo(blog.updated_at)}`}</p>
                     </div>
-                    <button type="button" className={secondaryButton} aria-label={`Open ${blog.name}`} onClick={() => onOpen(blog.id)}>{blog.stage === 'topic_approved' ? 'Write' : 'Review'}</button>
+                    <button type="button" className={secondaryButton} aria-label={`Open ${blog.name}`} onClick={() => onOpen(blog.id)}>{blog.draft_stopped ? 'Open' : 'Review'}</button>
                   </li>
                 ))}
               </ul>
@@ -130,12 +139,22 @@ export function Board({ user, today, onOpen, onAdd }) {
                       <tr key={blog.id}>
                         <td className={td}>
                           {title(blog)}
+                          {blog.autoDrafts && blog.draft_problem && (
+                            <p className="mt-0.5 text-[11px] text-danger">
+                              {draftingLine({ problem: blog.draft_problem, stopped: blog.draft_stopped })}
+                              {mayOpen && <> <button type="button" className={link} onClick={() => tryAgain(blog)}>Try again</button></>}
+                            </p>
+                          )}
                           {blog.doc_problem && <p className="mt-0.5 text-[11px] text-danger">Not saved to Google Drive</p>}
+                          {blog.sheet_problem && <p className="mt-0.5 text-[11px] text-danger">Its row in the content sheet isn&apos;t up to date</p>}
                           {!blog.doc_problem && blog.doc_changed && <p className="mt-0.5 text-[11px] text-orange">Changed in Google Drive</p>}
                         </td>
-                        <td className={td}><Stage stage={blog.stage} /></td>
+                        <td className={td}>
+                          <Stage stage={blog.stage} />
+                          {DRAFTING_STAGES.includes(blog.stage) && blog.doing && <p className="mt-0.5 text-[11px] text-muted">{blog.doing}</p>}
+                        </td>
                         <td className={`${td} whitespace-nowrap`}>{withWhom(blog, user)}</td>
-                        <td className={`${td} text-muted whitespace-nowrap`}>Not run yet</td>
+                        <td className={`${td} whitespace-nowrap`}><span className={factsLine(blog).look ? 'font-semibold text-orange' : 'text-muted'}>{factsLine(blog).text}</span></td>
                         <td className={`${td} text-right whitespace-nowrap`}>{rupees(blog.costInr)}</td>
                         <td className={`${td} whitespace-nowrap`}>{timeAgo(blog.updated_at)}</td>
                       </tr>

@@ -39,13 +39,28 @@ export async function claimBlogDoc(id, until) {
 
 const COLUMNS = [
   'folder_id', 'doc_id', 'synced_version', 'synced_at', 'sent_hash', 'doc_hash', 'doc_modified_at',
-  'drive_copy', 'drive_hash', 'drive_changed_at', 'drive_changed_by', 'problem', 'busy_until'
+  'drive_copy', 'drive_hash', 'drive_changed_at', 'drive_changed_by', 'problem', 'busy_until',
+  'sheet_folder_id', 'sheet_name', 'sheet_stage', 'sheet_problem'
 ];
 export async function saveBlogDoc(id, patch) {
   const db = await getDb();
   const columns = COLUMNS.filter(c => c in patch);
   const values = columns.map(c => (c === 'drive_copy' && patch[c] ? JSON.stringify(patch[c]) : patch[c]));
   await db.query(`UPDATE blog_docs SET ${columns.map((c, i) => `${c} = $${i + 2}${c === 'drive_copy' ? '::jsonb' : ''}`).join(', ')} WHERE blog_id = $1`, [id, ...values]);
+}
+
+// Takes on every blog with a Doc whose row in the content sheet (migration 031) isn't there yet or isn't up to date: what was
+// last written in the row, and what the blog has now.
+export async function claimSheetRows(until) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    UPDATE blog_docs d SET busy_until = $1
+    FROM (SELECT id, stage, COALESCE(NULLIF(title, ''), topic) AS name FROM blogs) b
+    WHERE b.id = d.blog_id AND d.folder_id IS NOT NULL AND d.doc_id IS NOT NULL AND (d.busy_until IS NULL OR d.busy_until < iso_now())
+      AND (d.sheet_problem IS NOT NULL OR (d.sheet_folder_id, d.sheet_name, d.sheet_stage) IS DISTINCT FROM (d.folder_id, b.name, b.stage))
+    RETURNING d.blog_id, d.folder_id, d.sheet_folder_id, d.sheet_name, d.sheet_stage, b.name, b.stage
+  `, [until]);
+  return rows.sort((a, b) => a.blog_id - b.blog_id);
 }
 
 // The same problem for several blogs: Google couldn't be reached at all, say.
@@ -61,7 +76,7 @@ export async function saveDocProblem(ids, problem) {
 export async function getBlogDoc(id) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT doc_id, synced_version, synced_at, problem, drive_hash, drive_changed_at, drive_changed_by FROM blog_docs WHERE blog_id = $1
+    SELECT doc_id, synced_version, synced_at, problem, sheet_problem, drive_hash, drive_changed_at, drive_changed_by FROM blog_docs WHERE blog_id = $1
   `, [id]);
   return rows[0] || null;
 }
