@@ -57,7 +57,7 @@ export function waitsFor(stage, autoDrafts) {
 }
 
 // Whether a person should look at a claim that the fact check found (its statuses: server/ai/blogFactCheck.js).
-export const needsLook = (claim) => !['matches', 'linked'].includes(claim.status);
+export const needsLook = (claim) => !['matches', 'on_page', 'linked'].includes(claim.status);
 
 // How much of a blog's part repeats another text of ours, word for word (server/ai/blogOverlap.js): { percent, look }, `look`
 // when a person should look at it. `words`: how many the part has. `passages`: the repeated ones, with their own `words`.

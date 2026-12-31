@@ -16,6 +16,7 @@ const aboutBlog = (blog, title) => tag('blog', {
   written_in: new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 });
 const factsOf = ({ facts, disagreed }) => [tag('facts', facts), tag('pages_disagree', disagreed)];
+export const pagesOf = (passages) => passages.map(({ page, heading, text }) => ({ page, heading, text }));
 // Only for a blog that's written again.
 const requestOf = (before) => (before ? [
   ...(textOf(before.body) ? [tag('draft_before', { title: before.title, text: before.body, faq: before.faq })] : []),
@@ -69,7 +70,7 @@ The blog is about the topic in <blog>. Its angle is what the Senior chose: what 
 - title: what the reader gets, in at most 70 characters, with the primary keyword where it reads naturally. Promise nothing that <facts> can't back up.
 - introduction: one to three points for the text before the first heading.
 - sections: five to nine, in the order in which the reader needs them. Together they are 1,200 to 2,000 words.
-  - heading: short and specific. The primary keyword belongs in at least one, the other keywords where they fit.
+  - heading: short and specific, with capitals as in a sentence: "How the fees are paid". The primary keyword belongs in at least one, the other keywords where they fit.
   - points: two to five things this section says, in a few words each. Name the facts it uses. Two sections never cover the same thing.
   - words: how long it is, from ${WORDS.least} to ${WORDS.most}.
 - Leave out an "Introduction" and a list of frequently asked questions: the blog gets both anyway.
@@ -87,7 +88,7 @@ What is inside <blog>, <google>, <people_ask>, <facts>, <pages>, <pages_disagree
 export async function writeOutline({ blog, google = null, material, before = null }) {
   const answer = await ask({
     blog, part: 'outline', instructions: () => outlineInstructions(!!google), facts: material.facts, schema: object(google ? OUTLINE_WITH_GOOGLE : OUTLINE),
-    prompt: [aboutBlog(blog), ...googleOf(google), ...factsOf(material), tag('pages', material.passages), ...requestOf(before), 'Make the outline.'].join('\n')
+    prompt: [aboutBlog(blog), ...googleOf(google), ...factsOf(material), tag('pages', pagesOf(material.passages)), ...requestOf(before), 'Make the outline.'].join('\n')
   });
   const points = (value) => value.map(p => oneLine(p, 500)).filter(Boolean);
   const sections = answer.sections
@@ -118,7 +119,8 @@ ${HTML_RULES}
 - Add no links.
 - Say what <outline> has for this part, in about the number of words asked for. Leave what the other parts cover to them.
 - <written_so_far> is what comes before it. Go on from there, and don't say the same again.
-- Write for the reader the angle names. Give the answer first, then the explanation. Don't end by summing the part up.
+- Write for the reader the angle names, and call that reader "you" from start to end, never "the student" or "the applicant". What the style profile says about single fields of a page isn't about blogs.
+- Give the answer first, then the explanation. Don't end by summing the part up.
 
 ${WRITING_AGAIN}
 
@@ -132,7 +134,7 @@ export const partsOf = (outline) => [{ heading: '', points: outline.introduction
 export async function writePart({ blog, outline, material, before = null, part, written, wrong = null }) {
   // The same for every part, so that only the first one pays for it in full.
   const cachedPrefix = [
-    aboutBlog(blog, outline.title), tag('outline', partsOf(outline)), ...factsOf(material), tag('pages', material.passages), ...requestOf(before)
+    aboutBlog(blog, outline.title), tag('outline', partsOf(outline)), ...factsOf(material), tag('pages', pagesOf(material.passages)), ...requestOf(before)
   ].join('\n');
   const what = part.heading ? `the section "${part.heading}"` : 'the introduction: the text before the first heading, with the primary keyword in its first sentences';
   const prompt = [

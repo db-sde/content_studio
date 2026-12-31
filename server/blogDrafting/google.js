@@ -40,13 +40,23 @@ export async function lookAtGoogle(blog) {
     if (problem) throw problem;
     return answers;
   };
+  const search = async (keyword) => ({ keyword, ...await searchGoogle(keyword) });
+  // The draft can do without one of these.
+  const searchIfPossible = (keyword) => search(keyword).catch((e) => {
+    if (e.kind !== 'unavailable') throw e;
+    console.warn(`[blogs] blog ${blog.id}: the search for "${keyword}" is left out. ${e.message}`);
+    return { costUsd: 0 };
+  });
   try {
-    const found = await askFor(keywords, searchGoogle, SEARCHES);
+    // The primary keyword first: a blog that has to wait for it doesn't pay for the other searches every time.
+    const primary = await askFor(keywords.slice(0, 1), search, 1);
+    const more = await askFor(keywords.slice(1), searchIfPossible, SEARCHES);
+    const found = [...primary, ...more.filter(({ results }) => results)];
     const others = (found[0]?.results || []).filter(({ url, site }) => !isOwnPage(url) && !isOwnPage(`https://${site}`));
     const read = await askFor(others.map(result => result.url), readPage, PAGES_AT_ONCE);
     return {
       lookedAt: new Date().toISOString(),
-      searches: found.map(({ results }, i) => ({ keyword: keywords[i], results: results.map(({ position, title, url, site }) => ({ position, title, url, site })) })),
+      searches: found.map(({ keyword, results }) => ({ keyword, results: results.map(({ position, title, url, site }) => ({ position, title, url, site })) })),
       questions: once(found.flatMap(f => f.questions)).slice(0, MAX_QUESTIONS),
       pages: others.map(({ title, site, description }, i) => ({
         title, site, description, headings: read[i].headings.slice(0, MAX_HEADINGS), words: read[i].words >= LEAST_WORDS ? read[i].words : null

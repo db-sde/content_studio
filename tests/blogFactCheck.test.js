@@ -6,9 +6,12 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import { startTestApp } from './helpers/testApp.js';
+import { startGemini } from './helpers/geminiStub.js';
 import { addKbPage, nmimsMba } from './helpers/kbPages.js';
+import { config } from '../server/config.js';
 import { linesOf, readAnswer } from '../server/ai/blogFactCheck.js';
 import { __setClientForTests as setAnthropicClient } from '../server/ai/providers/anthropicProvider.js';
+import { listFactsToCompare } from '../server/repositories/kbFactsRepo.js';
 import { needsLook } from '../src/config/blogs.js';
 
 // ---------------------------------------------------------------- what Claude is given, and what its answer comes to
@@ -74,6 +77,27 @@ test('what our own pages disagree on is never right, and the rest of it is liste
   assert.equal(read('No figures.', [], facts).disagreed.length, 2);
 });
 
+test('a claim without a figure may come from the text of our pages, a figure only from our facts', () => {
+  const passage = (page, driveFileId) => ({ page, heading: 'Paying', text: 'There is a no-cost EMI from INR 9,000.', type: 'blog', wpUrl: null, driveFileId });
+  const passages = [passage('Fees guide', 'g1'), passage('Fees guide', 'g1'), passage('EMI guide', 'g2')];
+  const judged = (text, figure, pages, verdict = 'on_page') => readAnswer(
+    { claims: [{ line: 1, words: figure, figure, facts: [], pages, reason: '', verdict }] }, { lines: linesOf({ ...NO_TEXT, body: `<p>${text}</p>` }), facts: [FACT], passages }
+  ).claims[0];
+  const found = judged('It has a no-cost EMI.', 'a no-cost EMI', [1, 2, 3]);
+  assert.deepEqual([found.status, needsLook(found)], ['on_page', false]);
+  assert.deepEqual(found.sources[0].pages.map(p => [p.title, p.type, p.url]), [
+    ['Fees guide', 'blog', 'https://docs.google.com/document/d/g1/edit'], ['EMI guide', 'blog', 'https://docs.google.com/document/d/g2/edit']
+  ], 'each page once');
+  assert.equal(judged('It has a no-cost EMI.', 'a no-cost EMI', [9]).status, 'no_source', 'a passage that isn\'t there');
+  assert.equal(judged('You need maths at 10+2 level.', 'maths at 10+2 level', [1]).status, 'on_page', 'a school level is no figure');
+  assert.deepEqual(statuses(read('Maths at 10+2, a 10+2+3 degree and 12 papers.', [])), [['12', 'skipped']]);
+  for (const figure of ['INR 9,000', 'three years', 'NAAC A+', '10+2 with 50%']) {
+    const claim = judged(`It says ${figure}.`, figure, [1]);
+    assert.deepEqual([claim.status, needsLook(claim)], ['no_source', true], figure);
+    assert.match(claim.reason, /isn't among our facts/);
+  }
+});
+
 // ---------------------------------------------------------------- on the server
 const BODY = '<h2>NMIMS online MBA fees</h2><p>The total fee is INR 1,79,000 for 2 years.</p><p>Paid monthly it comes to INR 12,345, and the degree takes 3 years.</p>'
   + '<table><tbody><tr><th><p>Plan</p></th><th><p>Fee</p></th></tr><tr><td><p>One-time</p></td><td><p>INR 1,97,000</p></td></tr><tr><td><p>Semester</p></td><td><p>INR 50,000</p></td></tr></tbody></table>'
@@ -95,12 +119,12 @@ const HONEST = [
 async function answerTo(body, options) {
   const prompt = body.messages[0].content;
   const asked = typeof prompt === 'string' ? prompt : prompt.at(-1).text;
-  const [facts, lines] = [JSON.parse(tagIn(asked, 'facts')), tagIn(asked, 'blog').split('\n')];
-  claude.requests.push({ body, options, facts, lines });
+  const [facts, pages, lines] = [JSON.parse(tagIn(asked, 'facts')), JSON.parse(tagIn(asked, 'pages')), tagIn(asked, 'blog').split('\n')];
+  claude.requests.push({ body, options, facts, pages, lines });
   await claude.waitFor;
   if (claude.error) throw claude.error;
   return {
-    content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify({ claims: claude.claims.map(claim => claim({ facts, lines })) }) }],
+    content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify({ claims: claude.claims.map(claim => claim({ facts, pages, lines })) }) }],
     stop_reason: 'end_turn', usage: { input_tokens: 9000, output_tokens: 3000 }
   };
 }
@@ -180,6 +204,29 @@ test('"Check again" gives every figure a status and the page it comes from', asy
   assert.deepEqual([row.facts_checked, row.facts_to_look_at, row.text_changed], [true, 6, false]);
 });
 
+test('"Check again" also looks up what our pages say in words', async () => {
+  const gemini = await startGemini();
+  config.gemini.apiKey = 'test-gemini-key';
+  try {
+    await addKbPage(t, await nmimsMba(t), { title: 'Paying for the NMIMS MBA', text: 'Students can pay with a no-cost EMI of a partner bank.', type: 'blog' });
+    const id = await blogInReview({ title: 'Paying for NMIMS', body: '<h2>Paying with an EMI</h2><p>You can pay with a no-cost EMI.</p>' });
+    claude.claims = [({ lines, pages }) => ({
+      line: lines.findIndex(l => l.includes('You can pay')) + 1, words: 'a no-cost EMI', figure: 'a no-cost EMI', facts: [], reason: '', verdict: 'on_page',
+      pages: pages.filter(p => p.text.includes('no-cost EMI')).map(p => p.id)
+    })];
+    await start(id);
+    const { result } = await whenDone(id);
+    assert.deepEqual(statuses(result), [['a no-cost EMI', 'on_page']]);
+    assert.deepEqual(result.claims[0].sources[0].pages.map(p => p.title), ['Paying for the NMIMS MBA']);
+    assert.deepEqual(Object.keys(claude.requests[0].pages[0]), ['id', 'page', 'heading', 'text']);
+    assert.ok(gemini.requests.flat().some(r => r.content.parts[0].text.includes('Paying with an EMI')), 'by its headings');
+    assert.equal((await onBoard(id)).facts_to_look_at, 0);
+  } finally {
+    config.gemini.apiKey = '';
+    await gemini.close();
+  }
+});
+
 test('every wrong figure comes out, also when Claude calls it right or leaves it out', async () => {
   const id = await blogInReview();
   const right = HONEST.filter((_, i) => [0, 1, 5, 6, 7].includes(i));
@@ -244,4 +291,18 @@ test('who may have a blog checked, and when', async () => {
   const topic = (await t.api(senior, 'POST', '/api/blogs', { topic: 'NMIMS exams', keyword: 'nmims exams' })).body.blog;
   assert.equal((await ask(senior, { version: topic.version }, topic.id)).status, 409);
   assert.equal(claude.requests.length, 0);
+});
+
+test('when there are too many facts, the ones about the blog\'s own program come first', async () => {
+  const mba = await nmimsMba(t);
+  const { rows: [bba] } = await t.query("SELECT id, university_id FROM programs WHERE university_id = $1 AND program = 'BBA' AND mode = 'online' AND specialization IS NULL", [mba.university_id]);
+  await addKbPage(t, bba, { title: 'NMIMS Online BBA', text: 'Other fees.', facts: [['fee', 'INR 1,20,000', 'total', '120000'], ['duration', '3 years', '', '36']] });
+  await addKbPage(t, { university_id: mba.university_id, id: null }, { title: 'NMIMS Online', text: 'About.', type: 'university', facts: [['nirf', '21', 'management', '21']] });
+  const programsOf = async (limit) => (await listFactsToCompare({
+    universityIds: [mba.university_id], programIds: [mba.id, bba.id], everywhereIds: [mba.id], types: ['fee'], limit
+  })).map(f => f.program);
+  const all = await programsOf(400);
+  const own = all.filter(program => program === 'MBA').length;
+  assert.deepEqual(all, [...Array(own).fill('MBA'), null, 'BBA', 'BBA'], 'then the university itself, then its other programs');
+  assert.deepEqual(await programsOf(own), Array(own).fill('MBA'));
 });

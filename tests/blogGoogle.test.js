@@ -52,7 +52,7 @@ beforeEach(async () => {
   await t.query('DELETE FROM generation_logs');
   Object.assign(claude, { requests: [], outline: null, part: '<p>The total is INR 1,79,000.</p>' });
   Object.assign(seo, {
-    searches: [], pages: [], failures: [],
+    searches: [], pages: [], failures: [], broken: [],
     google: (keyword) => (keyword === 'nmims online mba fees' ? { results: TOP, ask: ['Is it worth it?', 'What does it cost?'] } : { results: [TOP[0]], ask: ['is it worth it', 'Who can apply?'] }),
     page: (url) => (url.includes('closed') ? null : { headings: ['The MBA', 'Fees', 'Fees', 'Eligibility in 2021: 77%'], words: { one: 1580, two: 2210, three: 1900 }[/(one|two|three)/.exec(url)[1]] })
   });
@@ -135,7 +135,7 @@ test('when the account has no credit or the login is wrong, the blog waits and s
   for (const [failure, problem] of [
     [[402, 40200], /run out of credit/], [[200, 40210], /run out of credit/], [[200, 40104], /has to be verified/], [[200, 40501], /refused the request \(40501\)/]
   ]) {
-    seo.failures = [failure, failure, failure];
+    seo.failures = [failure];
     await draftBlogs();
     const { drafting } = await get(id);
     assert.match(drafting.problem, problem);
@@ -162,6 +162,23 @@ test('a busy DataForSEO is asked again, and a page that can\'t be read stops not
   await draftBlogs();
   const { stage, brief } = await get(second);
   assert.deepEqual([stage, brief.google.length], ['senior_review', null]);
+});
+
+test('when Google gives an error, another keyword is left out, and the primary one is waited for', async () => {
+  const id = await approvedTopic();
+  seo.broken = ['nmims online mba fees'];
+  for (let run = 1; run <= 4; run++) await draftBlogs();
+  const { drafting } = await get(id);
+  assert.match(drafting.problem, /Google gave DataForSEO an error/);
+  assert.equal(drafting.stopped, false);
+  assert.deepEqual([seo.searches.length, claude.requests.length], [4, 0], 'asked once in each run, and nothing else is paid for');
+
+  seo.broken = ['nmims mba cost'];
+  await draftBlogs();
+  const { stage, brief } = await get(id);
+  assert.equal(stage, 'senior_review');
+  assert.deepEqual(brief.google.searches.map(s => s.keyword), ['nmims online mba fees', 'nmims emi']);
+  assert.equal(seo.searches.length, 7);
 });
 
 test('a result whose address Google hides is in the list with its website, but isn\'t read', async () => {

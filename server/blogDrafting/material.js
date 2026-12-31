@@ -20,7 +20,8 @@ export function questionsFor(blog, { outline = null, note = '' } = {}) {
   return { questions: unique(questions.map(q => q.trim()).filter(Boolean)), types: topicsIn(said.join('. ')) };
 }
 
-// Returns { passages, facts, disagreed }, as plain data: it's stored with the draft. `types`: which facts to take of every
+// Returns { passages, facts, disagreed }, as plain data: it's stored with the draft. passages: [{ page, heading, text, type,
+// wpUrl, driveFileId }], where the last three say which page it is. `types`: which facts to take of every
 // university, for a question that names none ("Which online MBA is the cheapest?").
 export async function lookUp({ questions, types }) {
   const found = await runWithConcurrencyLimit(questions, q => searchKnowledgeBase(q, { limit: PASSAGES, quick: false }), 3);
@@ -40,7 +41,7 @@ export async function lookUp({ questions, types }) {
   ])).flat();
   const lines = (status) => factLines(facts.filter(f => f.status === status));
   return {
-    passages: passages.map(s => ({ page: s.title, heading: s.heading, text: s.text })),
+    passages: passages.map(s => ({ page: s.title, heading: s.heading, text: s.text, type: s.pageType, wpUrl: s.wpUrl, driveFileId: s.driveFileId })),
     facts: lines('matches'),
     disagreed: lines('conflict')
   };
