@@ -41,7 +41,8 @@ function OnItsWay({ blog }) {
 }
 
 // Every blog and where it is. `today`: today's AI spending and its limit, as the home screen shows them.
-export function Board({ user, today, onOpen, onAdd }) {
+// `onAdd(checked)`: whether a new topic goes through Content Studio's checks. `onTopics` opens the topic suggestions.
+export function Board({ user, today, onOpen, onAdd, onTopics }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('all');
@@ -87,7 +88,7 @@ export function Board({ user, today, onOpen, onAdd }) {
   const mayOpen = mayWorkOnBlogs(user.role);
   const blogs = data?.blogs || [];
   const waiting = mayOpen ? blogs.filter(b => waitsForUser(b, user)) : [];
-  const topics = blogs.filter(b => b.stage === 'topic_suggested').length;
+  const topics = blogs.filter(b => b.stage === 'topic_suggested').length + (data?.foundTopics || 0);
   const seniors = [...new Map(blogs.filter(b => b.senior_user_id).map(b => [b.senior_user_id, b.senior_name]))].sort((a, b) => a[1].localeCompare(b[1]));
   const ofSenior = blogs.filter(b => !senior || String(b.senior_user_id) === senior);
   const inTab = ({ stages }) => ofSenior.filter(b => stages.includes(b.stage));
@@ -103,7 +104,7 @@ export function Board({ user, today, onOpen, onAdd }) {
           <h1 className="text-2xl font-bold text-navy">Blogs</h1>
           <p className="text-sm text-muted mt-1">Every automated blog, from topic to published.</p>
         </div>
-        {mayOpen && <button type="button" className={primaryButton} onClick={onAdd}><Plus className="w-3.5 h-3.5" aria-hidden="true" />Add a topic</button>}
+        {mayOpen && <button type="button" className={primaryButton} onClick={() => onAdd(!!data?.autoTopics)}><Plus className="w-3.5 h-3.5" aria-hidden="true" />Add a topic</button>}
       </div>
 
       {error && <p className="mb-4 text-xs text-danger" role="alert">{error}</p>}
@@ -113,7 +114,7 @@ export function Board({ user, today, onOpen, onAdd }) {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <Figure label="Published this month" value={<>{data.publishedThisMonth} <span className="text-sm font-semibold text-muted">/ {BLOGS_A_MONTH}</span></>}>{paceLine(data.publishedThisMonth)}</Figure>
             <Figure label="Waiting on you" value={waiting.length}>{waiting.length ? 'listed below' : 'nothing right now'}</Figure>
-            <Figure label="Topics to approve" value={topics}>by a Senior or the Admin</Figure>
+            <Figure label="Topics to approve" value={topics}>{mayOpen ? <button type="button" className={`${link} text-left`} onClick={onTopics}>Open the suggestions</button> : 'by a Senior or the Admin'}</Figure>
             <Figure label="AI cost of blogs this month" value={rupees(data.costThisMonthInr)}>
               {today?.budgetInr != null ? `all AI today: ${rupees(today.spentInr)} of ${rupees(today.budgetInr)}` : 'pages not included'}
             </Figure>
@@ -156,7 +157,7 @@ export function Board({ user, today, onOpen, onAdd }) {
               )}
             </div>
             {shown.length === 0 ? (
-              <p className="px-5 pb-5 text-xs text-muted">{blogs.length ? 'No blogs here.' : mayOpen ? <>No blogs yet. <button type="button" className={link} onClick={onAdd}>Add the first topic</button></> : 'No blogs yet.'}</p>
+              <p className="px-5 pb-5 text-xs text-muted">{blogs.length ? 'No blogs here.' : mayOpen ? <>No blogs yet. <button type="button" className={link} onClick={() => onAdd(data.autoTopics)}>Add the first topic</button></> : 'No blogs yet.'}</p>
             ) : tab === 'wordpress' ? (
               <WordPressDrafts blogs={shown} user={user} title={title} problem={wordpressProblem} onPublish={setPublishing} />
             ) : (

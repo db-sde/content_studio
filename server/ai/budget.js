@@ -36,6 +36,15 @@ export async function getAiBudgetStatus() {
   return { spentUsd, budgetUsd, capped: budgetUsd > 0, exceeded: budgetUsd > 0 && spentUsd >= budgetUsd };
 }
 
+// What the job at Google does by itself (drafts, and looking for topics) stops at this part of the day's limit, so that it can't
+// use up what the writers need.
+const SHARE_FOR_JOB = 0.8;
+export const LIMIT_REACHED = 'Today\'s limit for AI costs is reached. A new day starts at 5:30 AM.';
+export async function jobLimitReached() {
+  const { capped, spentUsd, budgetUsd } = await getAiBudgetStatus();
+  return capped && spentUsd >= budgetUsd * SHARE_FOR_JOB;
+}
+
 // Route middleware - mounted in front of every route that calls Claude/GPT (see
 // tests/static-guards.test.js, which fails if a new AI route forgets it).
 export const requireAiBudget = asyncRoute(async (req, res, next) => {

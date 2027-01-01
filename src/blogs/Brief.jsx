@@ -2,11 +2,11 @@ import { useEffect, useRef } from 'react';
 import { isOwnPage } from '../config/blogs';
 import { timeAgo } from '../utils/notificationFormat';
 import { card, secondaryButton } from './styles';
+import { lengthLine } from './topicRules';
 
 const heading = 'text-xs font-bold text-navy mb-2';
-const words = (n) => n.toLocaleString('en-IN');
 
-function Tile({ name, children, orange }) {
+export function Tile({ name, children, orange }) {
   return (
     <div className={`rounded-lg p-3.5 ${orange ? 'bg-orange-soft' : 'bg-off'}`}>
       <dt className={`text-[11px] ${orange ? 'text-orange' : 'text-muted'}`}>{name}</dt>
@@ -15,7 +15,7 @@ function Tile({ name, children, orange }) {
   );
 }
 
-function Results({ results }) {
+export function Results({ results }) {
   if (!results.length) return <p className="text-xs text-muted">Google found nothing for this.</p>;
   return (
     <ol className="space-y-2.5">
@@ -55,7 +55,7 @@ function Brief({ brief: { google, mostCover, gap, sections } }) {
     <div className="space-y-6">
       <dl className="grid sm:grid-cols-3 gap-3">
         <Tile name="Typical length">
-          {length ? `${length.from === length.to ? 'About ' : `${words(length.from)} to `}${words(length.to)} words` : 'Too few pages could be read'}
+          {lengthLine(length)}
         </Tile>
         <Tile name="Most pages cover">{mostCover.join(', ') || (sections.length ? 'Nothing in common' : 'Comes with the outline')}</Tile>
         <Tile name="Gap we can fill" orange>{gap || (sections.length ? 'None found' : 'Comes with the outline')}</Tile>

@@ -33,6 +33,8 @@ const SAFE_ENV = {
   // Switched on, so that what they do is tested. The tests that need them off change `config` instead.
   BLOG_DRAFTING: 'true',
   BLOG_SHEET_ROWS: 'true',
+  // Off, since a topic that's added is then looked into in the background. Only blogTopics.test.js switches it on.
+  BLOG_TOPICS: '',
   GEMINI_API_KEY: '',
   DATAFORSEO_LOGIN: '',
   DATAFORSEO_PASSWORD: '',

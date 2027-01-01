@@ -25,7 +25,8 @@ can sign in to Google Drive without a key file, and because the app's own server
 4. Copy `settings.example.env` to `settings.env` and fill it in.
 5. In [Google Cloud Shell](https://shell.cloud.google.com), in the project's folder: `bash cloud/kb-sync/deploy.sh`. It
    asks for five keys, the same ones the server on Render has, and keeps them in Google's Secret Manager. With a
-   `DATAFORSEO_LOGIN` in `settings.env` it also asks for that account's password for programs, which only this job needs.
+   `DATAFORSEO_LOGIN` in `settings.env` it also asks for that account's password for programs. The server on Render needs
+   both only to check a topic right when someone adds it.
    With a `BLOG_WORDPRESS_SITE_URL` it asks for the login of that website; the server on Render needs all three, too, to
    say how an approved blog stands and to publish it. With a `COPYSCAPE_USERNAME` it asks for that account's API key; the
    server on Render needs both, too, for the button in the editor.
@@ -42,6 +43,10 @@ can sign in to Google Drive without a key file, and because the app's own server
   `settings.env`, and run `deploy.sh` again. To stop it, the other way round: `settings.env` and `deploy.sh`, then Render.
   In this order the job never writes, and pays for, a draft that the app has left to a person. A run that is under way
   goes on for up to an hour.
+- **To have it look for blog topics**, set `BLOG_TOPICS=true` in the same two places. The first search starts when a Senior or the
+  Admin presses "Find topics now" in Blogs > Topic suggestions; after that there's one at the start of each month, unless the
+  Admin turns that off in Blogs > Settings, where the competitors and the words to look for are, too. A search takes up to an
+  hour, over several runs. Each finished part of it is stored, so nothing is paid for twice.
 - **To pause it**, pause both timers in Cloud Scheduler. Nothing is lost; it catches up when they run again.
 - **Changing a blog in its Google Doc** is fine: the job never writes over that. Content Studio shows it, and a person
   pulls the new text in. Pictures, colours and comments stay in the Doc only until the blog is changed in Content Studio.

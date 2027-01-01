@@ -18,12 +18,15 @@ import { getBlogSettings, saveBlogSettings } from '../repositories/blogSettingsR
 import { checkOwnPages, getLinks, setLinkDropped } from '../repositories/blogLinksRepo.js';
 import { BLOG_FIELDS, addTopic, blogLogId, getBlog, getHandOver, listBlogNotes, listBlogs, moveBlog, saveBlog } from '../repositories/blogsRepo.js';
 import { getBlogDoc, getDriveCopy, pullDriveCopy } from '../repositories/blogDocsRepo.js';
+import { startTopic } from '../repositories/blogTopicsRepo.js';
 import { getBlogPost } from '../repositories/blogWordpressRepo.js';
 import { getDrafting, getFinishedSteps, getTextBefore, sendBackToDrafting, tryDraftingAgain } from '../repositories/blogDraftingRepo.js';
 import { countStyleEdits, listStyleExamples, setExampleLeftOut } from '../repositories/blogStyleRepo.js';
 import { dropProposal, getLastTurnedOn, getProposal, getStyleInUse, takeBackTurnedOn, turnOnProposal } from '../repositories/blogStyleRulesRepo.js';
 import { briefOf } from '../blogDrafting/google.js';
 import { draftSoFar } from '../blogDrafting/steps.js';
+import { topicPage } from '../blogTopics/page.js';
+import { startTopicChecks } from '../blogTopics/research.js';
 import { collectStyleEdits } from '../blogStyle/collect.js';
 import { copyscapeConfigured } from '../integrations/copyscape.js';
 import { blogSiteReady } from '../integrations/wordpressPosts.js';
@@ -44,6 +47,8 @@ const editorsOnly = requireRole('senior', 'admin');
 const switchedOff = () => fail(409, 'Content Studio\'s own drafts and checks are switched off at the moment.');
 const whenDraftingIsOn = (req, res, next) => next(config.blogs.drafting ? undefined : switchedOff());
 
+// The stages at which a blog is a topic.
+const TOPICS = ['topic_suggested', 'topic_approved', 'rejected'];
 // The stages at which people work on a blog's text.
 const WRITTEN = ['senior_review', 'admin_review'];
 
@@ -148,24 +153,30 @@ async function blogWithNotes(id) {
     loadBlog(String(id)), listBlogNotes(id), getHandOver(id), costOf(id), docStatus(id), getBlogPost(id), getDrafting(id), loadBrief(id), getTextBefore(id), getCheck(id, 'facts'), getLinks(id), getCheck(id, 'overlap'),
     getCheck(id, 'copies'), copyscapeStatus()
   ]);
+  const topicChecks = TOPICS.includes(blog.stage) ? await topicPage(id) : null;
   const ownLinks = await checkOwnPages(linesOf({ body: blog.body, faq: [] }).flatMap(line => line.links.map(link => link.href)).filter(isOwnPage));
-  return { ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), notes, sent, ownLinks, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape, costInr };
+  return { ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), notes, sent, ownLinks, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape, topicChecks, costInr };
 }
 
 const docNotPulledIn = () => fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
 const changedElsewhere = (blog) => fail(409, `${blog.updated_by_name} changed this blog while you had it open.`, 'changed_elsewhere');
 
 blogsRouter.get('/', asyncRoute(async (req, res) => {
-  const { blogs, usage, publishedThisMonth } = await listBlogs();
+  const { blogs, usage, publishedThisMonth, foundTopics } = await listBlogs();
   const costInr = (rows) => usdToInr(computeCostUsdForUsage(rows));
   res.json({
     blogs: blogs.map(blog => ({ ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), costInr: costInr(usage.filter(row => row.blog_id === blog.id)) })),
     costThisMonthInr: costInr(usage.filter(row => row.this_month)),
-    publishedThisMonth
+    publishedThisMonth,
+    foundTopics,
+    autoTopics: config.blogs.topics
   });
 }));
 
-blogsRouter.post('/', editorsOnly, asyncRoute(async (req, res) => {
+// While the search for topics is on, a topic that someone adds goes through the same checks (server/blogTopics/). When today's AI
+// limit is reached, it's added all the same, and the checks wait.
+const limitChecks = rateLimit({ windowMs: 5 * 60 * 1000, max: 20, keyFn: (req) => req.currentUser.id });
+blogsRouter.post('/', editorsOnly, (req, res, next) => (config.blogs.topics ? limitChecks(req, res, next) : next()), asyncRoute(async (req, res) => {
   const topic = readText('topic', req.body?.topic ?? '');
   if (!topic) throw fail(400, 'Write the topic first.');
   const keyword = oneLine(req.body?.keyword);
@@ -175,6 +186,10 @@ blogsRouter.post('/', editorsOnly, asyncRoute(async (req, res) => {
     keywords: readKeywords(keyword ? [{ keyword, role: 'primary' }] : []),
     userId: req.currentUser.id
   });
+  if (config.blogs.topics) {
+    await startTopic(id, keyword);
+    await startTopicChecks(id);
+  }
   res.status(201).json({ blog: await blogWithNotes(id) });
 }));
 

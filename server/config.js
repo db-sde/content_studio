@@ -82,6 +82,9 @@ export const config = {
     // Whether Content Studio writes the drafts of approved topics, checks their facts and suggests links, which costs AI
     // money. While it's off, a person writes them. The server and the job each have this setting (cloud/kb-sync/README.md).
     drafting: isOn('BLOG_DRAFTING'),
+    // Whether Content Studio looks for topics, and checks the ones that people add (server/blogTopics/), which costs AI money and
+    // DataForSEO's. The server and the job each have this setting, too.
+    topics: isOn('BLOG_TOPICS'),
     // The blogs' Google Docs (server/blogDocs/), written by the same job. Off unless this is set: the id of the shared
     // drive (or a folder in one) they go in. Only a shared drive works: a login for programs can't own files.
     folderId: (process.env.BLOGS_FOLDER_ID || '').trim(),

@@ -16,6 +16,7 @@ import { wordpressRouter } from './routes/wordpress.js';
 import { universitiesRouter } from './routes/universities.js';
 import { reviewRouter } from './routes/review.js';
 import { knowledgeBaseRouter } from './routes/knowledgeBase.js';
+import { blogTopicsRouter } from './routes/blogTopics.js';
 import { blogsRouter } from './routes/blogs.js';
 import { importParserDraft } from './routes/parserImport.js';
 import { errorHandler } from './middleware/errorHandler.js';
@@ -67,6 +68,8 @@ export function createApp() {
   app.use('/api/universities', ...authed, universitiesRouter);
   app.use('/api/review', ...authed, reviewRouter);
   app.use('/api/knowledge-base', ...authed, knowledgeBaseRouter);
+  // Before the blogs: "topics" isn't a blog's id.
+  app.use('/api/blogs/topics', ...authed, blogTopicsRouter);
   app.use('/api/blogs', ...authed, blogsRouter);
 
   app.use(errorHandler);

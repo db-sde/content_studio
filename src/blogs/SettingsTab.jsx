@@ -5,6 +5,7 @@ import { getBlogSettings, saveBlogSettings } from '../services/blogsClient';
 import { timeAgo } from '../utils/notificationFormat';
 import { RULE_NAMES, ruleLine } from './copies';
 import { card, input, primaryButton } from './styles';
+import { TopicSettings } from './TopicSettings';
 
 const EXAMPLE_WORDS = 1500;
 
@@ -83,7 +84,8 @@ export function SettingsTab() {
     <div className="max-w-6xl w-full mx-auto px-6 py-8">
       <h1 className="text-2xl font-bold text-navy">Settings</h1>
       <p className="text-xs text-muted mt-1 mb-5">For the automated blogs. Only an Admin sees and changes these.</p>
-      <div className="max-w-2xl">
+      <div className="max-w-2xl space-y-6">
+        <TopicSettings />
         {error ? <p className="text-sm text-danger" role="alert">{error}</p> : settings ? <Copyscape settings={settings} onSaved={setSettings} /> : <p className="text-sm text-muted">Loading…</p>}
       </div>
     </div>

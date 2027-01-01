@@ -1,5 +1,5 @@
 // Gemini's embeddings (server/integrations/geminiEmbeddings.js), on this machine: two texts are alike when they
-// share words.
+// share words. And its decisions (geminiDecisions.js): `decide(input)` gives { noul, confidence }.
 import assert from 'node:assert/strict';
 import express from 'express';
 import { config } from '../../server/config.js';
@@ -17,17 +17,19 @@ export function embeddingOf(text) {
 }
 
 export async function startGemini() {
-  const gemini = { requests: [], failures: [], size: 1536 };
+  const gemini = { requests: [], failures: [], size: 1536, decisions: [], decide: () => ({ noul: 0.9, confidence: 0.95 }) };
   const app = express();
   app.use(express.json({ limit: '5mb' }));
   app.use((req, res) => {
-    assert.equal(`${req.method} ${req.path}`, 'POST /models/gemini-embedding-001:batchEmbedContents');
-    gemini.requests.push(req.body.requests);
+    const decision = req.path === '/decisions';
+    if (!decision) assert.equal(`${req.method} ${req.path}`, 'POST /models/gemini-embedding-001:batchEmbedContents');
+    (decision ? gemini.decisions : gemini.requests).push(decision ? req.body : req.body.requests);
     if (req.headers['x-goog-api-key'] !== 'test-gemini-key') {
       return res.status(400).json({ error: { code: 400, message: 'API key not valid.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } });
     }
     const failure = gemini.failures.shift();
     if (failure) return res.status(failure).json({ error: { code: failure, message: 'Try later' } });
+    if (decision) return res.json({ answers: { answer: { type: 'noul', ...gemini.decide(req.body.input) } }, usage: { total_input_tokens: 800 } });
     return res.json({ embeddings: req.body.requests.map(r => ({ values: embeddingOf(r.content.parts[0].text).slice(0, gemini.size) })) });
   });
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });

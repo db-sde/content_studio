@@ -1,15 +1,22 @@
 // DataForSEO (server/integrations/dataForSeo.js), on this machine. `google(keyword)` gives what Google shows: { results: [url],
 // ask: [question], hidden: [url] } or null for nothing, and `page(url)` what's on a page: { headings: [], words: n }, or null when it
 // can't be read. For a keyword in `broken`, Google gives an error. An address is a link of Google's when the request doesn't ask to look it up; the `hidden` ones always are.
+// For keyword data (DataForSEO Labs), `sites` has what each website is found with, { site: [row] }, `around(word)` the keywords around
+// one and `having(keyword)` { own, rows }, where a row is [keyword, volume, difficulty, intent, core, position, path]. All requests for it
+// are in `labs`.
 // Its answers look like the ones in docs.dataforseo.com/v3.
 import express from 'express';
 import { config } from '../../server/config.js';
 
-const PRICES = { search: 0.004, page: 0.00015 };
+const PRICES = { search: 0.004, page: 0.00015, labs: (rows) => 0.012 + rows * 0.00012 };
+const LABS = '/dataforseo_labs/google/';
+const dataOf = ([keyword, volume, difficulty, intent = 'informational', core = null]) => ({
+  keyword, keyword_info: { search_volume: volume }, keyword_properties: { keyword_difficulty: difficulty, core_keyword: core }, search_intent_info: { main_intent: intent }
+});
 const text = (n) => new Array(n).fill('word').join(' ');
 
 export async function startDataForSeo() {
-  const seo = { searches: [], pages: [], failures: [], broken: [], google: () => null, page: () => null };
+  const seo = { searches: [], pages: [], labs: [], failures: [], broken: [], google: () => null, page: () => null, sites: {}, around: () => [], having: () => null };
   const app = express();
   app.use(express.json());
   const answer = (code, message, result, cost) => ({
@@ -22,14 +29,27 @@ export async function startDataForSeo() {
       return res.status(401).json({ status_code: 40100, status_message: 'You are not authorized.', cost: 0, tasks: null });
     }
     const isSearch = req.path === '/serp/google/organic/live/advanced';
-    if (req.method !== 'POST' || (!isSearch && req.path !== '/on_page/content_parsing/live') || req.body.length !== 1) return res.status(404).end();
+    const lab = req.path.startsWith(LABS) ? req.path.slice(LABS.length).replace(/\/live$/, '') : null;
+    if (req.method !== 'POST' || (!isSearch && !lab && req.path !== '/on_page/content_parsing/live') || req.body.length !== 1) return res.status(404).end();
     const [task] = req.body;
-    seo[isSearch ? 'searches' : 'pages'].push(task);
+    seo[lab ? 'labs' : isSearch ? 'searches' : 'pages'].push(lab ? { lab, ...task } : task);
     // [HTTP status, its own code]: for the whole request, or with 200 for the task in it.
     const failure = seo.failures.shift();
     if (failure) {
       const [status, code] = failure;
       return res.status(status).json(status === 200 ? answer(code, 'Something is wrong.', null, 0) : { status_code: code, status_message: 'Something is wrong.', cost: 0, tasks: null });
+    }
+    if (lab) {
+      const found = (items, more = {}) => res.json(items.length || more.seed_keyword_data
+        ? answer(20000, 'Ok.', { ...more, items_count: items.length, items: items.length ? items : null }, PRICES.labs(items.length)) : answer(20000, 'Ok.', { items_count: 0, items: null }, PRICES.labs(0)));
+      if (lab === 'ranked_keywords') {
+        return found((seo.sites[task.target] || []).slice(task.offset, task.offset + task.limit).map(row => ({
+          keyword_data: dataOf(row), ranked_serp_element: { serp_item: { type: 'organic', rank_group: row[5] ?? 5, url: `https://www.${task.target}${row[6] || '/blog/x/'}` } }
+        })));
+      }
+      if (lab === 'keyword_ideas') return found(seo.around(task.keywords[0]).slice(0, task.limit).map(dataOf));
+      const having = seo.having(task.keyword);
+      return having ? found(having.rows.slice(0, task.limit).map(dataOf), having.own && { seed_keyword_data: dataOf(having.own) }) : found([]);
     }
     if (isSearch) {
       if (seo.broken.includes(task.keyword)) return res.json(answer(40101, 'Internal SE Server Error.', null, 0));
