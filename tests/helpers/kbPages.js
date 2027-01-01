@@ -1,13 +1,13 @@
 // A page of ours in the knowledge base, as if the sync had read it. `program`: its row in `programs`, or null. `url`: its
-// address on WordPress, if it's live there. Returns its id.
+// address on WordPress, if it's live there. `keyword`: its main one. Returns its id.
 // `facts`: [[type, value, unit, normalized value, whether its sentence is in the page, that sentence]].
 import { embeddingOf } from './geminiStub.js';
 
-export async function addKbPage(t, program, { title, text, facts = [], type = 'course', url = null }) {
+export async function addKbPage(t, program, { title, text, facts = [], type = 'course', url = null, keyword = null }) {
   const { rows: [page] } = await t.query(`
-    INSERT INTO kb_pages (source, drive_file_id, page_type, title, university_id, program_id, status, wp_status, wp_url)
-    VALUES ('drive', $1, $4, $1, $2, $3, 'indexed', CASE WHEN $5::text IS NULL THEN 'not_live' ELSE 'live' END, $5) RETURNING id
-  `, [title, program?.university_id ?? null, program?.id ?? null, type, url]);
+    INSERT INTO kb_pages (source, drive_file_id, page_type, title, university_id, program_id, status, wp_status, wp_url, primary_keyword)
+    VALUES ('drive', $1, $4, $1, $2, $3, 'indexed', CASE WHEN $5::text IS NULL THEN 'not_live' ELSE 'live' END, $5, $6) RETURNING id
+  `, [title, program?.university_id ?? null, program?.id ?? null, type, url, keyword]);
   await t.query('INSERT INTO kb_sections (page_id, position, heading, text, token_count, embedding) VALUES ($1, 0, $2, $3, 10, $4::vector)', [page.id, title, text, `[${embeddingOf(text).join(',')}]`]);
   for (const [type, value, unit, normalized, found = true, quote = 'x'] of facts) {
     await t.query(`

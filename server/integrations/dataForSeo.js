@@ -1,20 +1,23 @@
-// DataForSEO: what Google shows for a search, and the text of the pages it finds (docs.dataforseo.com/v3). Every request
+// DataForSEO: what Google shows for a search, the text of the pages it finds, and how often people search for what
+// (docs.dataforseo.com/v3). Every request
 // is paid from a balance that's topped up, so each answer comes with what it cost. The only file that calls DataForSEO.
 import { config } from '../config.js';
 import { withRetries } from '../utils/retry.js';
 
 // Google in India, in English, on a computer: what the team sees when it searches.
-const PLACE = { location_code: 2356, language_code: 'en', device: 'desktop' };
+const INDIA = { location_code: 2356, language_code: 'en' };
+const PLACE = { ...INDIA, device: 'desktop' };
 const TOP = 10;
 
 // `kind`: key (it didn't accept the login, or the balance is used up), unavailable (busy or can't be reached - worth
-// trying again later), refused. `askAgain`: whether a second try right away makes sense.
+// trying again later), refused. `askAgain`: whether a second try right away makes sense. `paid`: whether it may have cost something.
 export class DataForSeoError extends Error {
-  constructor(message, kind, { askAgain = kind === 'unavailable' } = {}) {
+  constructor(message, kind, { askAgain = kind === 'unavailable', paid = false } = {}) {
     super(message);
     this.name = 'DataForSeoError';
     this.kind = kind;
     this.askAgain = askAgain;
+    this.paid = paid;
   }
 }
 
@@ -58,7 +61,7 @@ async function request(path, task) {
     body = await res.json().catch(() => null);
   } catch (e) {
     // It has had minutes for its answer, and what it does after that may be charged.
-    if (e.name === 'TimeoutError') throw new DataForSeoError('DataForSEO didn\'t answer in time.', 'unavailable', { askAgain: false });
+    if (e.name === 'TimeoutError') throw new DataForSeoError('DataForSEO didn\'t answer in time.', 'unavailable', { askAgain: false, paid: true });
     throw new DataForSeoError(`DataForSEO couldn't be reached (${e.message}).`, 'unavailable');
   }
   if (!body?.status_code) throw problemOf(res.ok ? 500 : res.status, 'an answer that can\'t be read');
@@ -111,4 +114,51 @@ export async function readPage(url) {
   const topics = page?.status_code >= 400 ? [] : [page?.page_content?.main_topic, page?.page_content?.secondary_topic].flatMap(topic => topic || []);
   const words = topics.reduce((sum, topic) => sum + wordsIn(topic.h_title) + (topic.primary_content || []).reduce((n, part) => n + wordsIn(part.text), 0), 0);
   return { headings: [...new Set(topics.map(topic => oneLine(topic.h_title, 200)).filter(Boolean))], words: words || null, costUsd: answer.costUsd };
+}
+
+// ---------------------------------------------------------------- how often people search for what (DataForSEO Labs)
+
+// { keyword, volume, difficulty, intent, core }: how many search for it a month, how hard it is to be at the top, 0 to 100, what
+// they want, and the keyword that it's another wording of. Each is null when DataForSEO doesn't know.
+function numbersOf(data) {
+  const keyword = oneLine(data?.keyword, 150).toLowerCase();
+  const number = (value) => (Number.isFinite(value) ? Math.round(value) : null);
+  return keyword && {
+    keyword, volume: number(data.keyword_info?.search_volume), difficulty: number(data.keyword_properties?.keyword_difficulty),
+    intent: data.search_intent_info?.main_intent || null, core: oneLine(data.keyword_properties?.core_keyword, 150).toLowerCase() || null
+  };
+}
+const labs = (path, task) => patiently(() => request(`/dataforseo_labs/google/${path}/live`, { ...INDIA, ...task }));
+
+// The keywords that Google shows a website for, the most searched ones first: { rows, costUsd }, each of numbersOf and with
+// its { position, url }. `onlyBlog`: only its articles, whose address has "/blog" in it. `about`: only keywords with one of these words
+// in them. `skip`: how many were asked for before.
+export async function keywordsOfSite(site, { limit, skip = 0, onlyBlog = false, about = [] }) {
+  const joined = (conditions, word) => (conditions.length > 1 ? conditions.flatMap((condition, i) => (i ? [word, condition] : [condition])) : conditions[0]);
+  const conditions = [['keyword_data.search_intent_info.main_intent', '=', 'informational']];
+  if (onlyBlog) conditions.push(['ranked_serp_element.serp_item.relative_url', 'like', '%/blog%']);
+  if (about.length) conditions.push(joined(about.map(word => ['keyword_data.keyword', 'like', `%${word}%`]), 'or'));
+  const { result, costUsd } = await labs('ranked_keywords', {
+    target: site, item_types: ['organic'], limit, offset: skip, filters: joined(conditions, 'and'),
+    order_by: ['keyword_data.keyword_info.search_volume,desc']
+  });
+  const rows = (result?.items || []).flatMap(({ keyword_data: data, ranked_serp_element: ranked }) => {
+    const numbers = numbersOf(data);
+    return numbers ? [{ ...numbers, position: ranked?.serp_item?.rank_group ?? null, url: oneLine(ranked?.serp_item?.url, 1000) }] : [];
+  });
+  return { rows, costUsd };
+}
+
+// What else people search for who search for these: { rows, costUsd }, the closest first.
+export async function keywordsAround(keywords, { limit }) {
+  const { result, costUsd } = await labs('keyword_ideas', { keywords: keywords.map(k => k.toLowerCase()), limit });
+  return { rows: (result?.items || []).map(numbersOf).filter(Boolean), costUsd };
+}
+
+// The same for one keyword, with the ones that have all its words: { own, rows, costUsd }. `own`: what's known about the keyword
+// itself, or null.
+export async function keywordsWith(keyword, { limit }) {
+  const { result, costUsd } = await labs('keyword_suggestions', { keyword: keyword.toLowerCase(), include_seed_keyword: true, limit });
+  const seed = result?.seed_keyword_data;
+  return { own: (seed && numbersOf({ keyword, ...seed })) || null, rows: (result?.items || []).map(numbersOf).filter(Boolean), costUsd };
 }

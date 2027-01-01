@@ -4,7 +4,7 @@
 // same things.
 import { EMBEDDING_MODEL, embedTexts } from '../integrations/geminiEmbeddings.js';
 import { listUniversities, listAllPrograms } from '../repositories/universitiesRepo.js';
-import { findLivePages, findSections, findSectionsToCompare, recordKbUsage } from '../repositories/kbRepo.js';
+import { findLivePages, findPagesAlike, findSections, findSectionsToCompare, recordKbUsage } from '../repositories/kbRepo.js';
 import { programsEverywhere, readQuestion, subjectsIn } from './tagging.js';
 
 const MAX_QUESTION_CHARS = 1000;
@@ -12,7 +12,7 @@ const MAX_QUESTION_CHARS = 1000;
 // The lists rarely change and are about 80 KB, so they aren't fetched for every search.
 const LISTS_TTL_MS = 5 * 60 * 1000;
 let lists = null;
-async function currentLists() {
+export async function currentLists() {
   if (!lists || Date.now() - lists.at > LISTS_TTL_MS) {
     const [universities, programs] = await Promise.all([listUniversities(), listAllPrograms()]);
     lists = { universities, programs, at: Date.now() };
@@ -62,6 +62,13 @@ export async function sectionsToCompare({ texts, phrases }) {
   const { embeddings, inputTokens } = await embedTexts(texts, { taskType: 'RETRIEVAL_DOCUMENT' });
   await recordKbUsage({ step: 'search', model: EMBEDDING_MODEL, inputTokens });
   return findSectionsToCompare({ embeddings, phrases });
+}
+
+// The pages closest in meaning to a text, the best first: their ids.
+export async function pagesAlike(text, limit) {
+  const { embeddings, inputTokens } = await embedTexts([text.slice(0, MAX_QUESTION_CHARS)], { taskType: 'RETRIEVAL_QUERY' });
+  await recordKbUsage({ step: 'search', model: EMBEDDING_MODEL, inputTokens });
+  return findPagesAlike(embeddings[0], limit);
 }
 
 // Gives a function that says which universities a text names, by their ids.

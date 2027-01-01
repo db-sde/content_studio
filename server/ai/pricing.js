@@ -26,6 +26,8 @@ const RATES = {
   'gpt-4o-mini': { inputPerMillion: 0.15, outputPerMillion: 0.60, cacheWritePerMillion: 0.15, cacheReadPerMillion: 0.075 },
   // The knowledge base's search (server/kb/): only what goes in is charged. Price checked 2026-12-28.
   'gemini-embedding-001': { inputPerMillion: 0.15, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
+  // Whether a topic is worth writing (integrations/geminiDecisions.js). Price checked 2027-01-01.
+  'gemini-decision-2': { inputPerMillion: 0.10, outputPerMillion: 0, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   [DATAFORSEO]: { inputPerMillion: 0, outputPerMillion: 1.00, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   [COPYSCAPE]: { inputPerMillion: 0, outputPerMillion: 1.00, cacheWritePerMillion: 0, cacheReadPerMillion: 0 },
   // Not a model: the free deterministic checks in ai/seoChecks.js (SEO title/meta rules, empty

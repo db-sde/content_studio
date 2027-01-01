@@ -203,6 +203,13 @@ export function readQuestion(question, { universities, programs }) {
   return { universityIds, programIds: asked.map(p => p.id), relatedProgramIds: related.map(p => p.id), topic };
 }
 
+// The universities a text names, and the words it names them with: { ids, words }.
+export function universitiesIn(text, universities) {
+  const words = wordsOf(text.replace(/['’]s\b/gi, ''));
+  const spans = universitiesNamedIn(words, universities);
+  return { ids: [...new Set(spans.map(s => s.item.id))], words: spans.map(({ at, end }) => words.slice(at, end).join(' ')).join(' ') };
+}
+
 // Every university a whole text names, and the programs it names of theirs, online and distance: { universityIds, programIds }.
 export function subjectsIn(text, { universities, programs }) {
   const words = wordsOf(text.replace(/['’]s\b/gi, ''));

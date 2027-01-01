@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { KnowledgeBasePanel } from '../screens/KnowledgeBasePanel';
-import { DRAFTING_STAGES } from '../config/blogs';
+import { DRAFTING_STAGES, mayWorkOnBlogs } from '../config/blogs';
 import { getBlog } from '../services/blogsClient';
 import { useToast } from '../context/ToastContext';
 import { AddTopic } from './AddTopic';
@@ -12,6 +12,7 @@ import { ReviewPage } from './ReviewPage';
 import { SettingsTab } from './SettingsTab';
 import { StyleTab } from './StyleTab';
 import { TopicPage } from './TopicPage';
+import { TopicsTab } from './TopicsTab';
 import { link } from './styles';
 
 // One blog: its topic page until it's written, a page that says how far it is while Content Studio writes it, then the
@@ -60,10 +61,10 @@ function BlogScreen({ id, role, onBack }) {
 // The Blogs tab. `openBlogId`: the blog that's open, if any (the bell and Activity open one, too).
 export function BlogsHome({ user, today, openBlogId, onOpenBlog, onOpenDraft }) {
   const [tab, setTab] = useState('pipeline');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(null); // { checked }, while someone adds a topic
 
   if (openBlogId) return <BlogScreen key={openBlogId} id={openBlogId} role={user.role} onBack={() => onOpenBlog(null)} />;
-  if (adding) return <AddTopic onCancel={() => setAdding(false)} onAdded={blog => { setAdding(false); onOpenBlog(blog.id); }} />;
+  if (adding) return <AddTopic checked={adding.checked} onCancel={() => setAdding(null)} onAdded={blog => { setAdding(null); onOpenBlog(blog.id); }} />;
 
   const tabButton = (key, name) => (
     <button
@@ -75,15 +76,19 @@ export function BlogsHome({ user, today, openBlogId, onOpenBlog, onOpenDraft }) 
   );
   return (
     <>
-      {user.role === 'admin' && (
+      {mayWorkOnBlogs(user.role) && (
         <div className="max-w-6xl w-full mx-auto px-6 pt-6 -mb-2">
-          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">{tabButton('pipeline', 'Pipeline')}{tabButton('knowledge-base', 'Knowledge base')}{tabButton('style', 'Style learning')}{tabButton('settings', 'Settings')}</div>
+          <div className="inline-flex gap-1 p-1 rounded-xl bg-border/60">
+            {tabButton('pipeline', 'Pipeline')}{tabButton('topics', 'Topic suggestions')}
+            {user.role === 'admin' && <>{tabButton('knowledge-base', 'Knowledge base')}{tabButton('style', 'Style learning')}{tabButton('settings', 'Settings')}</>}
+          </div>
         </div>
       )}
+      {tab === 'topics' && <TopicsTab onOpen={onOpenBlog} onAdd={checked => setAdding({ checked })} />}
       {tab === 'knowledge-base' && <KnowledgeBasePanel onOpenDraft={onOpenDraft} onOpenBlog={onOpenBlog} />}
       {tab === 'style' && <StyleTab onOpen={onOpenBlog} />}
       {tab === 'settings' && <SettingsTab />}
-      {tab === 'pipeline' && <Board user={user} today={today} onOpen={onOpenBlog} onAdd={() => setAdding(true)} />}
+      {tab === 'pipeline' && <Board user={user} today={today} onOpen={onOpenBlog} onAdd={checked => setAdding({ checked })} onTopics={() => setTab('topics')} />}
     </>
   );
 }

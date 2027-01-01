@@ -164,7 +164,7 @@ export function KeywordList({ keywords, disabled, onChange, children }) {
         {keywords.map((k, i) => (
           <li key={i}>
             <div className="flex items-center gap-2">
-              <select aria-label={`Role of keyword ${i + 1}`} value={k.role} disabled={disabled} onChange={e => update(i, { role: e.target.value })} className={`${input} w-28! shrink-0`}>
+              <select aria-label={`Role of keyword ${i + 1}`} value={k.role} disabled={disabled} onChange={e => update(i, { role: e.target.value })} className={`${input} w-32! shrink-0`}>
                 {KEYWORD_ROLES.map(role => <option key={role} value={role}>{ROLE_NAMES[role]}</option>)}
               </select>
               <input aria-label={`Keyword ${i + 1}`} value={k.keyword} maxLength={150} disabled={disabled} onChange={e => update(i, { keyword: e.target.value })} className={input} />

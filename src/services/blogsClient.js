@@ -55,3 +55,18 @@ export const tryDraftingAgain = (id) => postJSON(`/api/blogs/${id}/drafting/try-
 export const getDriveVersion = (id) => getJSON(`/api/blogs/${id}/drive-version`);
 export const pullDriveVersion = (id, { version, key }) => postJSON(`/api/blogs/${id}/pull`, { version, key }).then(r => r.blog);
 export const moveBlog = (id, { action, version, message }) => postJSON(`/api/blogs/${id}/actions`, { action, version, message }).then(r => r.blog);
+
+// Finding topics (server/routes/blogTopics.js).
+// The topics that wait for approval, the newest search for them, and what it looks at: { on, here, threshold, topics, search, looksAt,
+// priceInr } (listTopics and getLastSearch in server/repositories/blogTopicsRepo.js).
+export const listTopics = () => getJSON('/api/blogs/topics');
+// "Find topics now": answers with the search, which the job at Google then does.
+export const findTopics = () => postJSON('/api/blogs/topics/searches', {}).then(r => r.search);
+// What's known about one topic (topicPage in server/blogTopics/page.js).
+export const getTopicChecks = (id) => getJSON(`/api/blogs/topics/${id}`);
+// Has a topic looked into, or lets it go on after a problem. `fresh`: from the beginning. Answers like getTopicChecks.
+export const checkTopic = (id, { fresh = false } = {}) => postJSON(`/api/blogs/topics/${id}/check`, { fresh });
+// For the Admin: what a search looks at, and how a topic is scored (getTopicSettings in the same file).
+export const getTopicSettings = () => getJSON('/api/blogs/topics/settings').then(r => r.settings);
+export const saveTopicSettings = (settings) => putJSON('/api/blogs/topics/settings', settings).then(r => r.settings);
+export const addCompetitor = (site) => postJSON('/api/blogs/topics/competitors', { site });

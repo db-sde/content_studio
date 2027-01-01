@@ -5,7 +5,7 @@
 // today's AI limit, the job being ended - and the next run goes on after the last finished step. No step is paid for
 // twice, and only one run at a time has a blog. Off unless BLOG_DRAFTING is set.
 import { randomUUID } from 'node:crypto';
-import { getAiBudgetStatus } from '../ai/budget.js';
+import { LIMIT_REACHED, jobLimitReached } from '../ai/budget.js';
 import { config } from '../config.js';
 import { explainError } from '../kb/errors.js';
 import {
@@ -20,21 +20,13 @@ const AT_ONCE = 2;
 const CLAIM_MS = 30 * 60 * 1000;
 // No new step starts after this. The job itself may run for 2 hours, and the knowledge base comes after the blogs.
 const RUN_MS = 60 * 60 * 1000;
-// The drafts stop at this part of the day's AI limit, so that they can't use up what the writers need.
-const SHARE_OF_LIMIT = 0.8;
 
-const LIMIT_REACHED = 'Today\'s limit for AI costs is reached. A new day starts at 5:30 AM.';
 const STOPPED_HALFWAY = 'Content Studio was stopped several times while it worked on this blog.';
-
-async function limitReached() {
-  const { capped, spentUsd, budgetUsd } = await getAiBudgetStatus();
-  return capped && spentUsd >= budgetUsd * SHARE_OF_LIMIT;
-}
 
 // Does all it can for one blog. Returns 'finished', 'failed', 'waiting' (it goes on in a later run), or null when another
 // run or a person has it.
 async function draftBlog(id, { drafting, stopAt }) {
-  if (Date.now() >= stopAt || await limitReached()) return 'waiting';
+  if (Date.now() >= stopAt || await jobLimitReached()) return 'waiting';
   const run = randomUUID();
   const work = await claimBlogToDraft(id, { run, until: isoAfter(CLAIM_MS) });
   if (!work) return null;
@@ -45,7 +37,7 @@ async function draftBlog(id, { drafting, stopAt }) {
       if (blog.stage !== stage) continue;
       const nextStep = () => steps({ blog, done }).find(step => !Object.hasOwn(done, step.name));
       for (let step = nextStep(); step; step = nextStep()) {
-        const outOfMoney = await limitReached();
+        const outOfMoney = await jobLimitReached();
         if (outOfMoney || Date.now() >= stopAt) {
           await giveBack(id, { run, problem: outOfMoney ? LIMIT_REACHED : null });
           return 'waiting';

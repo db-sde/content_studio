@@ -33,8 +33,9 @@ function startOfMonth(now = new Date()) {
 
 let listCache = { fingerprint: null, list: null };
 
-// Every blog as the board shows it, without its text, what its AI calls used per model, and how many went live this month:
-// { blogs, usage, publishedThisMonth }.
+// Every blog as the board shows it, without its text, what its AI calls used per model, how many went live this month, and how
+// many topics Content Studio found that wait for approval: { blogs, usage, publishedThisMonth, foundTopics }. Those topics aren't
+// blogs on the board before they're approved: they have a list of their own (blogTopicsRepo.js). Their searches' usage has no blog_id.
 // `usage` says which of it is from this month. Polled by every open board, so one small question first: has
 // anything changed? The same answer is the same object.
 export async function listBlogs() {
@@ -49,6 +50,7 @@ export async function listBlogs() {
       (SELECT md5(string_agg(blog_id || kind || ':' || xmin::text, ',' ORDER BY blog_id, kind)) FROM blog_checks) AS checks_fp,
       (SELECT md5(string_agg(id::text || ':' || name, ',' ORDER BY id)) FROM users) AS users_fp,
       (SELECT xmin::text FROM blog_settings) AS settings_fp,
+      (SELECT count(*)::int FROM blog_topics t JOIN blogs b ON b.id = t.blog_id WHERE t.search_id IS NOT NULL AND b.stage = 'topic_suggested' AND t.finished_at IS NOT NULL) AS found_topics,
       (SELECT max(id) FROM generation_logs) AS newest_ai_call
   `);
   const fingerprint = JSON.stringify([stamp, monthStart]);
@@ -69,18 +71,20 @@ export async function listBlogs() {
         LEFT JOIN (SELECT blog_id, text_key, (result->>'percent')::float8 AS percent FROM blog_checks WHERE kind = 'copies') p ON p.blog_id = b.id
         LEFT JOIN blog_wordpress x ON x.blog_id = b.id AND b.stage IN ('wp_draft', 'published')
         CROSS JOIN blog_settings s
+      WHERE NOT (b.stage = 'topic_suggested' AND b.created_by_user_id IS NULL)
       ORDER BY b.updated_at DESC, b.id DESC
     `, [MAX_DRAFTING_TRIES, DRAFTING_STAGES]),
     db.query(`
       SELECT b.id AS blog_id, g.created_at >= $1 AS this_month, g.model,
         COALESCE(SUM(g.input_tokens), 0)::float8 AS input_tokens, COALESCE(SUM(g.output_tokens), 0)::float8 AS output_tokens,
         COALESCE(SUM(g.cache_read_tokens), 0)::float8 AS cache_read_tokens, COALESCE(SUM(g.cache_write_tokens), 0)::float8 AS cache_write_tokens
-      FROM blogs b JOIN generation_logs g ON g.draft_id = 'blog_' || b.id
+      FROM (SELECT id, 'blog_' || id AS log_id FROM blogs UNION ALL SELECT NULL, 'topics_' || id FROM blog_topic_searches) b
+        JOIN generation_logs g ON g.draft_id = b.log_id
       GROUP BY 1, 2, 3
     `, [monthStart])
   ]);
   const publishedThisMonth = blogs.filter(({ stage, post }) => stage === 'published' && post?.published_at >= monthStart).length;
-  listCache = { fingerprint, list: { blogs: blogs.map(blog => ({ ...blog, post: postStatus(blog.post) })), usage, publishedThisMonth } };
+  listCache = { fingerprint, list: { blogs: blogs.map(blog => ({ ...blog, post: postStatus(blog.post) })), usage, publishedThisMonth, foundTopics: stamp.found_topics } };
   return listCache.list;
 }
 
@@ -114,8 +118,8 @@ export async function listBlogsToReview() {
 export async function getBlog(id) {
   const db = await getDb();
   const { rows } = await db.query(`
-    SELECT b.*, ${allKeys('b')}, senior.name AS senior_name, author.name AS created_by_name, ${EDITOR_NAME} AS updated_by_name
-    FROM blogs b JOIN users author ON author.id = b.created_by_user_id LEFT JOIN users editor ON editor.id = b.updated_by_user_id
+    SELECT b.*, ${allKeys('b')}, senior.name AS senior_name, COALESCE(author.name, 'Content Studio') AS created_by_name, ${EDITOR_NAME} AS updated_by_name
+    FROM blogs b LEFT JOIN users author ON author.id = b.created_by_user_id LEFT JOIN users editor ON editor.id = b.updated_by_user_id
     LEFT JOIN users senior ON senior.id = b.senior_user_id
     WHERE b.id = $1
   `, [id]);

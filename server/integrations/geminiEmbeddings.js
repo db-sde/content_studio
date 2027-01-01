@@ -1,6 +1,6 @@
 // Google's gemini-embedding-001: turns a text into a list of 1,536 numbers that stand for what it means,
-// so the knowledge base can find sections about the same thing in other words. The only file that calls
-// Gemini. (ai.google.dev/gemini-api/docs/embeddings)
+// so the knowledge base can find sections about the same thing in other words.
+// (ai.google.dev/gemini-api/docs/embeddings) Besides this file, only geminiDecisions.js calls Gemini.
 //
 // Embeddings of different models can't be compared: changing the model means indexing everything again.
 import { config } from '../config.js';
@@ -22,11 +22,14 @@ export class GeminiError extends Error {
 
 const RETRY_DELAYS_MS = [2000, 10000, 30000];
 let retryDelaysMs = RETRY_DELAYS_MS;
+export const patiently = (attempt, { quick = false } = {}) =>
+  withRetries(attempt, { delaysMs: quick ? retryDelaysMs.slice(0, 1) : retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
 export function __setGeminiRetryDelaysForTests(delays) {
   retryDelaysMs = delays || RETRY_DELAYS_MS;
 }
 
-async function explain(res) {
+// What's wrong, from an answer that isn't one.
+export async function explain(res) {
   let error = {};
   try { error = (await res.json())?.error || {}; } catch { /* not JSON */ }
   const said = String(error.message || 'no reason given').slice(0, 300);
@@ -78,7 +81,7 @@ export async function embedTexts(texts, { taskType, quick = false }) {
   let inputTokens = 0;
   for (let at = 0; at < texts.length; at += TEXTS_PER_REQUEST) {
     const batch = texts.slice(at, at + TEXTS_PER_REQUEST);
-    const answer = await withRetries(() => request(batch, taskType), { delaysMs: quick ? retryDelaysMs.slice(0, 1) : retryDelaysMs, canRetry: e => e.kind === 'unavailable' });
+    const answer = await patiently(() => request(batch, taskType), { quick });
     embeddings.push(...answer.embeddings);
     inputTokens += answer.inputTokens ?? batch.reduce((sum, text) => sum + Math.ceil(text.length / 4), 0);
   }

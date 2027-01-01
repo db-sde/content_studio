@@ -23,9 +23,15 @@ function routeBlocks(file) {
 const allRoutes = listFiles('server/routes', ['.js']).flatMap(routeBlocks);
 
 test('every route that can call Claude/GPT is behind the daily AI budget AND a per-user rate limit', () => {
-  const aiCallers = allRoutes.filter(r => /generateAndEvaluateField\(|generateAllAiFields\(|Provider\.complete\(|generateSummaryFields\(|generateSummary\(|generateSeo\(|rewriteSection\(|startFactCheck\(|startLinkSearch\(|startOverlapCheck\(|startCopyCheck\(|startFindingRules\(/.test(r.body));
+  const aiCallers = allRoutes.filter(r => /generateAndEvaluateField\(|generateAllAiFields\(|Provider\.complete\(|generateSummaryFields\(|generateSummary\(|generateSeo\(|rewriteSection\(|startFactCheck\(|startLinkSearch\(|startOverlapCheck\(|startCopyCheck\(|startFindingRules\(|startTopicChecks\(/.test(r.body));
   assert.ok(aiCallers.length >= 3, `expected the known AI routes, found ${aiCallers.map(r => r.path)}`);
+  // Adding a topic works whatever was spent today. Its checks ask for the limit themselves, before each step (tests/blogTopics.test.js).
+  const addsTopic = (r) => r.file === 'server/routes/blogs.js' && r.verb === 'post' && r.path === '/';
   for (const r of aiCallers) {
+    if (addsTopic(r)) {
+      assert.match(r.body, /limitChecks\(/);
+      continue;
+    }
     assert.match(r.body, /requireAiBudget/, `${r.file} ${r.verb.toUpperCase()} ${r.path} calls an AI model without requireAiBudget`);
     assert.match(r.body, /rateLimit\(/, `${r.file} ${r.verb.toUpperCase()} ${r.path} calls an AI model without a rate limit`);
   }

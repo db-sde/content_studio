@@ -207,6 +207,34 @@ export async function findLivePages({ embeddings, universityIds, programIds, wit
   return rows;
 }
 
+// All our pages that have a main keyword, to compare a new topic with (server/blogTopics/steps.js), without their texts.
+export async function listPagesToCompare() {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    SELECT p.id, p.title, p.page_type AS type, ${LIVE_PAGE} AS live, p.wp_url AS url, p.drive_file_id AS "driveFileId", p.primary_keyword AS keyword
+    FROM kb_pages p WHERE p.status NOT IN ('removed', 'skipped') AND btrim(COALESCE(p.primary_keyword, '')) <> '' ORDER BY p.id
+  `);
+  return rows;
+}
+
+// The pages closest to an embedding, the best first: their ids.
+export async function findPagesAlike(embedding, limit) {
+  const db = await getDb();
+  const { rows } = await db.query(`
+    WITH distances AS MATERIALIZED (
+      SELECT s.page_id, s.embedding <=> $1::vector AS distance FROM kb_sections s JOIN kb_pages p ON p.id = s.page_id WHERE p.status NOT IN ('removed', 'skipped')
+    )
+    SELECT page_id AS id FROM distances GROUP BY page_id ORDER BY min(distance), page_id LIMIT $2
+  `, [`[${embedding.join(',')}]`, limit]);
+  return rows.map(row => row.id);
+}
+
+export async function getPageSummaries(ids) {
+  const db = await getDb();
+  const { rows } = await db.query('SELECT id, summary FROM kb_pages WHERE id = ANY($1::int[])', [ids]);
+  return new Map(rows.map(row => [row.id, row.summary || '']));
+}
+
 // What one AI call for the knowledge base used (step: facts, embed or search).
 export async function recordKbUsage({ step, pageId = null, model, batch = false, inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0 }) {
   const db = await getDb();
