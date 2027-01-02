@@ -279,7 +279,7 @@ export function BlogEditor({ blog, role, onBack, onMoved, onReload, onReview }) 
       )}
       {dialog === 'redraft' && (
         <NoteDialog
-          title="Have it written again?" hint="Content Studio writes a new draft, with your note and our own facts. Nobody can change the blog until that's done. This text is kept, so you can compare the two." noteLabel="What should change?" required confirmLabel="Send back to drafting"
+          title="Have it written again?" hint="Content Studio writes a new draft, with your note, our own facts and what other websites say. Nobody can change the blog until that's done. This text is kept, so you can compare the two." noteLabel="What should change?" required confirmLabel="Send back to drafting"
           onConfirm={async note => onMoved(await move(dialog, note), dialog)} onClose={() => setDialog(null)}
         />
       )}

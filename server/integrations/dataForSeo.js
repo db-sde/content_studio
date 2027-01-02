@@ -75,16 +75,18 @@ const oneLine = (text, most) => String(text ?? '').replace(/\s+/g, ' ').trim().s
 const isWebAddress = (url) => /^https?:\/\//i.test(url || '');
 // Google gives programs a link of its own (google.com/goto?...) in place of a result's address. DataForSEO looks up where it
 // leads when it's asked to; one it couldn't look up stays as it is.
-const isGoogleLink = (url) => /^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(url || '');
+export const isGoogleLink = (url) => /^https?:\/\/(?:www\.)?google\.[a-z.]+\/(?:goto|url)\b/i.test(url || '');
 // The website a result is on. Under a link of Google's, that's what Google shows above the title: "https://www.site.com › mba".
 const siteOf = ({ url, domain, breadcrumb }) =>
   oneLine((isGoogleLink(url) && /^(?:https?:\/\/)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)/i.exec(breadcrumb || '')?.[1]) || domain, 200).replace(/^www\./, '');
 
 // Google's top 10 for a search, without ads: { results: [{ position, title, url, site, description }], questions, costUsd }.
-// `questions`: what Google says "people also ask".
-export async function searchGoogle(keyword) {
+// `questions`: what Google says "people also ask". `onlyOn`: only websites whose name ends with one of these ("ac.in"). Such a
+// search costs five times as much, and is without the questions.
+export async function searchGoogle(keyword, { onlyOn = [] } = {}) {
   const { result, costUsd } = await patiently(() => request('/serp/google/organic/live/advanced', {
-    keyword, ...PLACE, depth: TOP, people_also_ask_click_depth: 1, resolve_goto_urls: true
+    ...(onlyOn.length ? { keyword: `${keyword} (${onlyOn.map(end => `site:${end}`).join(' OR ')})` } : { keyword, people_also_ask_click_depth: 1 }),
+    ...PLACE, depth: TOP, resolve_goto_urls: true
   }));
   const items = result?.items || [];
   return {
@@ -99,21 +101,32 @@ export async function searchGoogle(keyword) {
 
 const wordsIn = (text) => (String(text || '').match(/[\p{L}\p{N}][\p{L}\p{N}'’.,-]*/gu) || []).length;
 
-// What's on a web page: { headings, words, costUsd }. `words` is null when its text couldn't be read: some websites let no
-// program in, and that's no reason to stop. It's tried once.
+// A part of a page as text: its heading, its paragraphs, and each row of its tables on a line.
+const textOfTopic = ({ h_title: title, primary_content: parts, table_content: tables }) => [
+  title && `## ${title}`, ...(parts || []).map(part => part.text),
+  ...(tables || []).flatMap(({ header, body, footer }) => [header, body, footer].flatMap(rows => rows || []))
+    .map(row => (row.row_cells || []).map(cell => oneLine(cell.text, 1000)).join(' | '))
+].filter(Boolean).join('\n');
+
+// What's on a web page: { headings, words, text, costUsd }. `words` is null and `text` '' when it couldn't be read: some websites
+// let no program in, and that's no reason to stop. It's tried once.
 export async function readPage(url) {
-  if (isGoogleLink(url)) return { headings: [], words: null, costUsd: 0 };
+  const nothing = { headings: [], words: null, text: '', costUsd: 0 };
+  if (isGoogleLink(url)) return nothing;
   let answer;
   try {
     answer = await request('/on_page/content_parsing/live', { url });
   } catch (e) {
     if (e.kind === 'key') throw e;
-    return { headings: [], words: null, costUsd: 0 };
+    return nothing;
   }
   const page = answer.result?.items?.[0];
   const topics = page?.status_code >= 400 ? [] : [page?.page_content?.main_topic, page?.page_content?.secondary_topic].flatMap(topic => topic || []);
   const words = topics.reduce((sum, topic) => sum + wordsIn(topic.h_title) + (topic.primary_content || []).reduce((n, part) => n + wordsIn(part.text), 0), 0);
-  return { headings: [...new Set(topics.map(topic => oneLine(topic.h_title, 200)).filter(Boolean))], words: words || null, costUsd: answer.costUsd };
+  return {
+    headings: [...new Set(topics.map(topic => oneLine(topic.h_title, 200)).filter(Boolean))], words: words || null,
+    text: topics.map(textOfTopic).filter(Boolean).join('\n'), costUsd: answer.costUsd
+  };
 }
 
 // ---------------------------------------------------------------- how often people search for what (DataForSEO Labs)

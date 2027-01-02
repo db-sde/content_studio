@@ -111,8 +111,8 @@ export const config = {
     apiKey: (process.env.GEMINI_API_KEY || '').trim(),
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta'
   },
-  // What Google shows for a blog's keywords (server/integrations/dataForSeo.js). Without both, the drafts are written
-  // without looking at Google. The password is the one for programs, not the account's own.
+  // What Google shows for a blog's keywords, and what those websites say (server/integrations/dataForSeo.js). Without both, no
+  // draft is written. The password is the one for programs, not the account's own.
   dataForSeo: {
     login: (process.env.DATAFORSEO_LOGIN || '').trim(),
     password: (process.env.DATAFORSEO_PASSWORD || '').trim(),

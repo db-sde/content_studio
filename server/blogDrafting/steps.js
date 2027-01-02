@@ -16,11 +16,11 @@ import { checkFacts } from '../ai/blogFactCheck.js';
 import { suggestLinks } from '../ai/blogLinks.js';
 import { findOverlap } from '../ai/blogOverlap.js';
 import { copyscapeConfigured } from '../integrations/copyscape.js';
-import { dataForSeoConfigured } from '../integrations/dataForSeo.js';
 import { freeSlug } from '../repositories/blogsRepo.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
 import { lookAtGoogle } from './google.js';
 import { lookUp, questionsFor } from './material.js';
+import { lookAtWeb } from './web.js';
 
 const escaped = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -34,12 +34,17 @@ const bodyOf = (done) => cleanBlogHtml(partsOf(done.outline).map((part, i) => (
 )).join(''));
 
 function draftingSteps({ blog, done }) {
-  const { before, google, research, outline, material } = done;
+  const { before, google, research, web, outline } = done;
+  // What our own pages have, and what other websites say.
+  const withWeb = (found) => ({ ...found, web: web?.facts || [] });
+  const material = done.material && withWeb(done.material);
+  // Not once there's an outline: it would come too late.
+  const ifNoOutline = (step) => (outline ? [] : [step]);
   const steps = [
-    // Not once there's an outline: it would come too late.
-    ...(dataForSeoConfigured() && !outline ? [{ name: 'google', doing: 'Looking at Google\'s top 10', run: () => lookAtGoogle(blog) }] : []),
+    ...ifNoOutline({ name: 'google', doing: 'Looking at Google\'s top 10', run: () => lookAtGoogle(blog) }),
     { name: 'research', doing: 'Looking up our own facts', run: () => lookUp(questionsFor(blog, { note: before?.note })) },
-    { name: 'outline', doing: 'Making the outline', run: () => writeOutline({ blog, google, material: research, before }) },
+    ...ifNoOutline({ name: 'web', doing: 'Reading what other websites say', run: () => lookAtWeb({ blog, google, facts: research.facts, note: before?.note }) }),
+    { name: 'outline', doing: 'Making the outline', run: () => writeOutline({ blog, google, material: withWeb(research), before }) },
     { name: 'material', doing: 'Looking up facts for each section', run: () => lookUp(questionsFor(blog, { outline, note: before?.note })) }
   ];
   if (!outline) return steps;
@@ -85,7 +90,7 @@ export const DRAFTING = [
   {
     stage: 'checks', next: 'senior_review',
     steps: ({ blog, done }) => [
-      { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog, passages: done.material?.passages }) },
+      { name: 'facts', doing: 'Checking the facts', run: () => checkFacts({ blog, passages: done.material?.passages, webFacts: done.web?.facts || [] }) },
       { name: 'links', doing: 'Looking for pages to link to', run: () => suggestLinks({ blog }) },
       { name: 'overlap', doing: 'Comparing it with our own pages', run: () => findOverlap({ blog }) },
       ...copyscapeSteps({ blog, done })

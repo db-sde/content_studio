@@ -20,7 +20,7 @@ function Text({ title, html, empty }) {
 }
 
 function Checks({ answer, lost }) {
-  const { figuresToCheck, disagreed, sources } = answer;
+  const { figuresToCheck, disagreed, sources, fromWeb } = answer;
   const box = 'rounded-lg border border-orange/30 bg-orange-soft px-3 py-2';
   return (
     <div className="space-y-2 text-xs text-navy">
@@ -43,6 +43,7 @@ function Checks({ answer, lost }) {
           </ul>
         </details>
       ) : <p className="text-muted">Our knowledge base has nothing about this, so the new text has no facts from it.</p>}
+      {fromWeb && <p className="text-muted">It may also have facts that Content Studio found on other websites. The fact check says which, and where they&apos;re from.</p>}
     </div>
   );
 }

@@ -34,14 +34,15 @@ const NOT_FINISHED = {
 export const unusable = (message) => new KnowledgeBaseError(message, 'unusable');
 
 // Claude's answer: text, or with a `schema` what its JSON says. `part`: what it's for, and `logId`: whose it is, for the AI log.
-// `instructions(style)` gets the style in use (getActiveStyle).
-export async function ask({ blog, logId = blogLogId(blog.id), part, instructions, cachedPrefix = null, prompt, facts, schema, maxTokens = MAX_TOKENS }) {
+// `instructions(style)` gets the style in use (getActiveStyle). `model`: another one than the blogs' own.
+export async function ask({
+  blog, logId = blogLogId(blog.id), part, instructions, cachedPrefix = null, prompt, facts, schema, maxTokens = MAX_TOKENS, model = config.blogModel, effort = 'medium'
+}) {
   const style = await getActiveStyle();
-  const model = config.blogModel;
   let answer;
   try {
     answer = await anthropicProvider.complete({
-      system: instructions(style), cachedPrefix, prompt, model, schema, effort: 'medium', maxTokens, timeoutMs: TIMEOUT_MS, stream: true
+      system: instructions(style), cachedPrefix, prompt, model, schema, effort, maxTokens, timeoutMs: TIMEOUT_MS, stream: true
     });
   } catch (e) {
     console.error(`[blogs] ${logId}, ${part}:`, e.message);

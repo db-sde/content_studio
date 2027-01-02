@@ -39,7 +39,7 @@ can sign in to Google Drive without a key file, and because the app's own server
 - **After a change in `server/`, `src/config/` or `src/utils/`** that the job uses, run `deploy.sh` again with the new code (in
   Cloud Shell, get it first: `git pull`, or upload it again). Merging updates Render, not this job.
 - **After changing a key**, such as the database password: `bash cloud/kb-sync/deploy.sh DATABASE_URL`.
-- **To have it write the drafts**, set `BLOG_DRAFTING=true` in two places: first for the server on Render, then in
+- **To have it write the drafts**, which needs a `DATAFORSEO_LOGIN`, set `BLOG_DRAFTING=true` in two places: first for the server on Render, then in
   `settings.env`, and run `deploy.sh` again. To stop it, the other way round: `settings.env` and `deploy.sh`, then Render.
   In this order the job never writes, and pays for, a draft that the app has left to a person. A run that is under way
   goes on for up to an hour.
