@@ -1,6 +1,7 @@
 import { factName } from '../utils/knowledgeBaseFacts';
 import { timeAgo } from '../utils/notificationFormat';
 import { link, primaryButton, secondaryButton } from './styles';
+import { WebSources } from './WebSources';
 
 const PAGE_NAMES = {
   university: 'University page', course: 'Course page', specialization: 'Specialization page', category: 'Category page', blog: 'Blog'
@@ -9,9 +10,11 @@ const PART_NAMES = { title: 'title', faq: 'FAQ', seo_title: 'SEO title', meta_de
 const STATUS = {
   matches: ['Matches', 'bg-green-soft text-green-success'],
   on_page: ['On our page', 'bg-green-soft text-green-success'],
+  official: ['Official website', 'bg-green-soft text-green-success'],
   linked: ['Source linked', 'bg-green-soft text-green-success'],
   differs: ['Doesn\'t match', 'bg-danger-soft text-danger'],
   conflict: ['Our pages disagree', 'bg-orange-soft text-orange'],
+  web: ['From the web', 'bg-orange-soft text-orange'],
   no_source: ['No source', 'bg-orange-soft text-orange'],
   skipped: ['Not compared', 'bg-orange-soft text-orange']
 };
@@ -41,7 +44,7 @@ const Sides = ({ sources }) => (
 );
 
 function Claim({ claim, onShow }) {
-  const { words, status, reason, sources, part } = claim;
+  const { words, status, reason, sources, web, part } = claim;
   const [name, colours] = STATUS[status];
   return (
     <li className="py-3 border-t border-border">
@@ -54,6 +57,8 @@ function Claim({ claim, onShow }) {
         {status === 'differs' && sources.map((source, i) => <p key={i}>{factLabel(source)}: <strong className="text-navy">{source.value}</strong> · <Pages source={source} /></p>)}
         {['matches', 'on_page'].includes(status) && sources.map((source, i) => <p key={i}><Pages source={source} /></p>)}
         {status === 'conflict' && <Sides sources={sources} />}
+        {status === 'web' && <p className="text-navy">None of our pages says this, but other websites do. Check it there.</p>}
+        {web && <WebSources sources={web} />}
         {status === 'no_source' && <p>{reason || 'None of our pages says this.'}</p>}
         {status === 'linked' && <p>None of our pages says this, but it links to a source.</p>}
         {status === 'skipped' && <p>Claude left this one out. Compare it yourself, or check again.</p>}

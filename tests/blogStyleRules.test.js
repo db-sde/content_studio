@@ -148,7 +148,7 @@ test('only the Admin finds and decides, and only when there\'s something to lear
 
 // What Claude is told when it writes for a blog, and for a page.
 const BLOG = { id: 1, topic: 'Fees', angle: 'Every rupee', keywords: [] };
-const PARTS = { blog: BLOG, outline: { title: 'Fees', introduction: [], sections: [] }, material: { facts: [], disagreed: [], passages: [] } };
+const PARTS = { blog: BLOG, outline: { title: 'Fees', introduction: [], sections: [] }, material: { facts: [], disagreed: [], web: [], passages: [] } };
 async function told(write) {
   claude.requests = [];
   await write();

@@ -1,11 +1,12 @@
 // Content Studio writes a blog (server/blogDrafting/steps.js, server/ai/blogDraft.js): from an approved topic to a draft for
-// the Senior, with figures only from our own facts, and again when the Senior sends it back. Claude and Gemini are
-// stand-ins; what happens when a run stops halfway is in blogDrafting.test.js.
+// the Senior, with figures only from our own facts, and again when the Senior sends it back. Google finds nothing here: what
+// comes from there is in blogGoogle.test.js and blogWeb.test.js. Claude, Gemini and DataForSEO are stand-ins; what happens when a run stops halfway is in blogDrafting.test.js.
 import './helpers/env.js';
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import { startTestApp } from './helpers/testApp.js';
+import { startDataForSeo } from './helpers/dataForSeoStub.js';
 import { startGemini } from './helpers/geminiStub.js';
 import { addKbPage, nmimsMba } from './helpers/kbPages.js';
 import { config } from '../server/config.js';
@@ -16,6 +17,7 @@ import { questionsFor } from '../server/blogDrafting/material.js';
 import { MAX_DRAFTING_TRIES } from '../src/config/blogs.js';
 
 const OUTLINE = {
+  google: { most_cover: [], gap: '' },
   title: 'What the NMIMS Online MBA Costs',
   introduction: ['What the fee is'],
   sections: [
@@ -49,10 +51,11 @@ async function answerTo(body, options) {
 }
 const claudeError = (status, message) => Anthropic.APIError.generate(status, { type: 'error', error: { type: 'x', message } }, message, new Headers());
 
-let t, gemini, senior;
+let t, gemini, seo, senior;
 before(async () => {
   t = await startTestApp();
   gemini = await startGemini();
+  seo = await startDataForSeo();
   config.gemini.apiKey = 'test-gemini-key';
   senior = await t.createUser('Senior Writer', 'senior');
   setAnthropicClient({ messages: { stream: (body, options) => ({ finalMessage: () => answerTo(body, options) }) } });
@@ -60,7 +63,7 @@ before(async () => {
   await addKbPage(t, mba, { title: 'NMIMS Online MBA', text: 'The fees of the NMIMS Online MBA are paid per semester.', facts: [['fee', 'INR 1,79,000', 'total', '179000'], ['duration', '2 years', '', '24']] });
   await addKbPage(t, mba, { title: 'NMIMS Online MBA Finance', text: 'NMIMS exams are taken online.', facts: [['duration', '3 years', '', '36'], ['fee', 'INR 1,79,000', 'total', '179000']] });
 });
-after(async () => { setAnthropicClient(null); await gemini.close(); await t.close(); });
+after(async () => { setAnthropicClient(null); await seo.close(); await gemini.close(); await t.close(); });
 beforeEach(async () => {
   await t.query('DELETE FROM blogs');
   await t.query('DELETE FROM generation_logs');
@@ -88,7 +91,7 @@ test('an approved topic becomes a whole draft', async () => {
   assert.deepEqual(blog.faq.map(q => q.question), ['Can I pay in parts?'], 'not the one with a figure that isn\'t ours');
   assert.equal(blog.before, null);
   assert.ok(blog.costInr > 0);
-  assert.equal((await t.query("SELECT count(*)::int AS n FROM generation_logs WHERE draft_id = $1 AND page_type = 'automated_blog'", [`blog_${id}`])).rows[0].n, 6);
+  assert.equal((await t.query("SELECT count(*)::int AS n FROM generation_logs WHERE draft_id = $1 AND page_type = 'automated_blog'", [`blog_${id}`])).rows[0].n, 8, 'six by Claude, and two searches');
   assert.deepEqual(blog.factCheck.result.claims.map(c => [c.figure, c.status]), [['1,79,000', 'skipped'], ['1,79,000', 'skipped']], 'and its facts are checked');
   assert.equal(blog.factCheck.textKey, blog.text_key);
   assert.deepEqual(blog.links.result, { links: [], live: 0 }, 'none of our pages is live, so none is suggested');

@@ -23,8 +23,9 @@ export const KEYWORD_ROLES = ['primary', 'secondary', 'tertiary'];
 export const DRAFTING_STAGES = ['drafting', 'checks'];
 // After this many tries without getting further, a blog waits for a person.
 export const MAX_DRAFTING_TRIES = 3;
-// What a draft costs with its checks, in dollars: the average of five real ones, and Copyscape. Checked 2027-01-01.
-export const DRAFT_PRICE_USD = 1.23;
+// What a draft costs with its checks, in dollars: the average of five real ones, and Copyscape (1.23, checked 2027-01-01), and about
+// 0.11 for the facts from other websites, which is an estimate.
+export const DRAFT_PRICE_USD = 1.34;
 
 // Every way a person can move a blog. `needs`: what must be filled in first (see missingIn). `needsMessage`: the
 // person has to say why. `whenStopped`: only while Content Studio can't go on with it, or its drafts are switched off.
@@ -80,7 +81,7 @@ export function waitsFor(stage, autoDrafts) {
 }
 
 // Whether a person should look at a claim that the fact check found (its statuses: server/ai/blogFactCheck.js).
-export const needsLook = (claim) => !['matches', 'on_page', 'linked'].includes(claim.status);
+export const needsLook = (claim) => !['matches', 'on_page', 'official', 'linked'].includes(claim.status);
 
 // How much of a blog's part repeats another text of ours, word for word (server/ai/blogOverlap.js): { percent, look }, `look`
 // when a person should look at it. `words`: how many the part has. `passages`: the repeated ones, with their own `words`.

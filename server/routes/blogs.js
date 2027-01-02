@@ -145,7 +145,7 @@ async function docStatus(id) {
   };
 }
 
-const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'outline']));
+const loadBrief = async (id) => briefOf(await getFinishedSteps(id, ['google', 'web', 'outline']));
 const costOf = async (id) => usdToInr(computeCostUsdForUsage(await getGenerationUsageForDraft(blogLogId(id))));
 
 async function blogWithNotes(id) {

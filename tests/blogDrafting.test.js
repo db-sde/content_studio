@@ -99,7 +99,7 @@ test('an approved topic waits for Content Studio, but a person may still write i
 
 test('whoever approves a topic can write it: then Content Studio never starts on it, unless it\'s given the blog later', async () => {
   const id = await readyTopic();
-  assert.equal((await get(id)).draftPriceInr, 118, 'what the page says it costs otherwise');
+  assert.equal((await get(id)).draftPriceInr, 129, 'what the page says it costs otherwise');
   const { blog } = (await act(id, 'approve_and_write')).body;
   assert.deepEqual([blog.stage, blog.senior_name], ['senior_review', 'Senior Draft']);
   assert.deepEqual(await run(), { finished: 0, log: '' });

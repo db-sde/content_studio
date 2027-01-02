@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { isOwnPage } from '../config/blogs';
+import { isOwnPage, listOf } from '../config/blogs';
 import { timeAgo } from '../utils/notificationFormat';
 import { card, secondaryButton } from './styles';
 import { lengthLine } from './topicRules';
+import { WebSources } from './WebSources';
 
 const heading = 'text-xs font-bold text-navy mb-2';
 
@@ -46,9 +47,35 @@ function Outline({ sections }) {
   );
 }
 
+// What other websites say that our own pages don't.
+function WebFacts({ web: { facts, read } }) {
+  return (
+    <section className="border-t border-border pt-5">
+      <h3 className={heading}>Facts from other websites</h3>
+      <p className="text-xs text-muted mb-3">
+        {facts.length
+          ? 'The draft uses our own facts first, and these for what our pages don\'t cover. Each is on an official website, or on at least two others.'
+          : read ? 'Content Studio read the top pages, but found nothing there that is certain enough and that we don\'t have already.' : 'None of the top pages could be read.'}
+      </p>
+      <ul className="grid md:grid-cols-2 gap-x-6">
+        {facts.map(({ about, says, sources }) => (
+          <li key={`${about} ${says}`} className="border-t border-border py-2.5 text-xs">
+            <p className="text-navy"><strong>{about}</strong> · {says}</p>
+            <details className="mt-1 text-muted">
+              <summary className="cursor-pointer">{listOf([...new Set(sources.map(source => source.site))])}</summary>
+              <div className="mt-1.5"><WebSources sources={sources} /></div>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 // What Content Studio found out before it wrote a blog, and its plan (briefOf in server/blogDrafting/google.js): the pages at
-// the top of Google, what they cover, what people ask, and the outline.
-function Brief({ brief: { google, mostCover, gap, sections } }) {
+// the top of Google, what they cover, what people ask, the outline, and what it took from other websites. Drafts from before 2027
+// have no `web`.
+function Brief({ brief: { google, web, mostCover, gap, sections } }) {
   if (!google) return <Outline sections={sections} />;
   const { searches: [first, ...others], questions, length } = google;
   return (
@@ -83,7 +110,7 @@ function Brief({ brief: { google, mostCover, gap, sections } }) {
           <Outline sections={sections} />
         </div>
       </div>
-      <p className="text-[11px] text-muted">The top pages are other websites. The draft takes no figure from them, only from our own pages.</p>
+      {web ? <WebFacts web={web} /> : sections.length > 0 && <p className="text-[11px] text-muted">The top pages are other websites. The draft takes no figure from them, only from our own pages.</p>}
     </div>
   );
 }

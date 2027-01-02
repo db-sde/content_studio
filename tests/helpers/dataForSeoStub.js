@@ -1,6 +1,8 @@
 // DataForSEO (server/integrations/dataForSeo.js), on this machine. `google(keyword)` gives what Google shows: { results: [url],
 // ask: [question], hidden: [url] } or null for nothing, and `page(url)` what's on a page: { headings: [], words: n }, or null when it
-// can't be read. For a keyword in `broken`, Google gives an error. An address is a link of Google's when the request doesn't ask to look it up; the `hidden` ones always are.
+// can't be read. `text` has sentences that are on it, too, and `rows` a table: [[cell]]. `official(keyword)` is what a search of official
+// websites only finds: { results: [url], says }, where `says` is what Google shows of each. For a keyword in `broken`, Google gives an
+// error. An address is a link of Google's when the request doesn't ask to look it up; the `hidden` ones always are.
 // For keyword data (DataForSEO Labs), `sites` has what each website is found with, { site: [row] }, `around(word)` the keywords around
 // one and `having(keyword)` { own, rows }, where a row is [keyword, volume, difficulty, intent, core, position, path]. All requests for it
 // are in `labs`.
@@ -16,7 +18,7 @@ const dataOf = ([keyword, volume, difficulty, intent = 'informational', core = n
 const text = (n) => new Array(n).fill('word').join(' ');
 
 export async function startDataForSeo() {
-  const seo = { searches: [], pages: [], labs: [], failures: [], broken: [], google: () => null, page: () => null, sites: {}, around: () => [], having: () => null };
+  const seo = { searches: [], pages: [], labs: [], failures: [], broken: [], google: () => null, official: () => null, page: () => null, sites: {}, around: () => [], having: () => null };
   const app = express();
   app.use(express.json());
   const answer = (code, message, result, cost) => ({
@@ -53,15 +55,17 @@ export async function startDataForSeo() {
     }
     if (isSearch) {
       if (seo.broken.includes(task.keyword)) return res.json(answer(40101, 'Internal SE Server Error.', null, 0));
-      const found = seo.google(task.keyword);
-      if (!found) return res.json(answer(40102, 'No Search Results.', null, PRICES.search));
+      const [, only] = / \((site:.+)\)$/.exec(task.keyword) || [];
+      const price = PRICES.search * (only ? 5 : 1);
+      const found = only ? seo.official(task.keyword.replace(` (${only})`, '')) : seo.google(task.keyword);
+      if (!found) return res.json(answer(40102, 'No Search Results.', null, price));
       const shown = (url) => (task.resolve_goto_urls === true && !found.hidden?.includes(url) ? url : `https://www.google.com/goto?url=${Buffer.from(url).toString('base64url')}`);
       const items = [
         { type: 'paid', rank_group: 1, rank_absolute: 1, title: 'An ad', url: 'https://ad.example.test/' },
-        ...found.results.map((url, i) => ({ type: 'organic', rank_group: i + 1, rank_absolute: i + 2, domain: new URL(shown(url)).hostname, title: `Page ${i + 1} on ${task.keyword}`, url: shown(url), breadcrumb: `${new URL(url).origin} › mba`, description: 'What it says.' })),
+        ...found.results.map((url, i) => ({ type: 'organic', rank_group: i + 1, rank_absolute: i + 2, domain: new URL(shown(url)).hostname, title: `Page ${i + 1} on ${task.keyword}`, url: shown(url), breadcrumb: `${new URL(url).origin} › mba`, description: found.says || 'What it says.' })),
         ...(found.ask ? [{ type: 'people_also_ask', items: found.ask.map(title => ({ type: 'people_also_ask_element', title, expanded_element: [] })) }] : [])
       ];
-      return res.json(answer(20000, 'Ok.', { keyword: task.keyword, items_count: items.length, items }, PRICES.search));
+      return res.json(answer(20000, 'Ok.', { keyword: task.keyword, items_count: items.length, items }, price));
     }
     const page = seo.page(task.url);
     if (!page) return res.json(answer(20000, 'Ok.', { items: [{ type: 'content_parsing_element', status_code: 403, page_content: null }] }, PRICES.page));
@@ -70,7 +74,9 @@ export async function startDataForSeo() {
         type: 'content_parsing_element', status_code: 200,
         page_content: {
           header: { primary_content: [{ text: text(5000) }] },
-          main_topic: page.headings.map((title, i) => ({ h_title: title, level: i ? 2 : 1, primary_content: i ? [] : [{ text: text(page.words) }] })), secondary_topic: null
+          main_topic: page.headings.map((title, i) => ({ h_title: title, level: i ? 2 : 1, primary_content: i ? [] : [{ text: text(page.words) }, ...(page.text || []).map(said => ({ text: said }))],
+            ...(page.rows && !i ? { table_content: [{ header: null, body: page.rows.map(row => ({ row_cells: row.map(cell => ({ text: cell, is_header: false })) })) }] } : {})
+          })), secondary_topic: null
         }
       }]
     }, PRICES.page));
