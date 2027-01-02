@@ -24,7 +24,8 @@ const NOTHING_CHANGED_IN_DRIVE = { drive_copy: null, drive_hash: null, drive_cha
 
 const labelOf = (blogId) => ({ contentStudioBlog: String(blogId) });
 
-async function readText(docId) {
+// What a Doc says now, and a hash to know that text by.
+export async function readText(docId) {
   const content = readDocContent(await readDoc(docId));
   return { content, hash: contentHashOf(content) };
 }
@@ -118,9 +119,14 @@ async function bringTogether(row, docs) {
     await saveBlogDoc(row.blog_id, { doc_id: written.id });
   }
   const { hash } = await readText(written.id);
-  // When someone wrote in it before we could read it back, what we read isn't our text: the next run sees who it was.
-  const isOurs = (await findFile(written.id))?.modifiedTime === written.modifiedTime;
-  return { did: 'saved', patch: { ...inStep, ...NOTHING_CHANGED_IN_DRIVE, sent_hash: sentHash, doc_hash: isOurs ? hash : null, doc_modified_at: written.modifiedTime } };
+  // Google gives a Doc another time by itself, right after a text went in. So what counts is who changed it last: when that's
+  // someone else, what we read back isn't our text, and the next run looks at it.
+  const now = await findFile(written.id);
+  const isOurs = !!now?.lastModifyingUser?.me;
+  return {
+    did: 'saved',
+    patch: { ...inStep, ...NOTHING_CHANGED_IN_DRIVE, sent_hash: sentHash, doc_hash: isOurs ? hash : null, doc_modified_at: (isOurs ? now : written).modifiedTime }
+  };
 }
 
 async function syncBlog(id, docs) {

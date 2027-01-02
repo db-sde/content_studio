@@ -6,6 +6,7 @@
 // its number getting here is found by its address. From then on people work on it in WordPress, so nothing here writes over
 // its text, and Content Studio's own is locked (BLOG_ACTIONS.take_back in src/config/blogs.js).
 import { config } from '../config.js';
+import { readText } from '../blogDocs/sync.js';
 import { findFile } from '../integrations/googleDocs.js';
 import { blogSiteReady, fillFields, findByAddress, makeDraft, readPost, showFieldsToGoogle } from '../integrations/wordpressPosts.js';
 import { claimBlogPost, listApprovedBlogs, saveBlogPost, savePostProblem } from '../repositories/blogWordpressRepo.js';
@@ -20,11 +21,13 @@ import { problem, whyNot } from './problems.js';
 const CLAIM_MS = 10 * 60 * 1000;
 const FIELD_NAMES = { complete_page_summary: 'the summary', seo_title: 'the SEO title', meta_description: 'the meta description', reading_time: 'the reading time' };
 
-// The last look before a blog leaves for WordPress: whether its Doc is still the one we know.
+// The last look before a blog leaves for WordPress: whether its Doc still says what we know. Another time alone means
+// nothing: Google changes that by itself, too.
 async function isDocTheSame(doc) {
   if (!config.blogs.folderId) return true;
   const file = await findFile(doc.doc_id);
-  return !!file && !file.trashed && file.modifiedTime === doc.doc_modified_at;
+  if (!file || file.trashed) return false;
+  return file.modifiedTime === doc.doc_modified_at || (await readText(doc.doc_id)).hash === doc.doc_hash;
 }
 
 // The blog's draft: the one an earlier run made, also when WordPress put a number behind its address, or a new one.

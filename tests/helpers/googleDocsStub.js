@@ -138,6 +138,8 @@ export async function startGoogleDocs() {
     res.json = () => { res.json = Object.getPrototypeOf(res).json.bind(res); return refuse(res, failure.status, failure.reason); };
     return next();
   });
+  // As the real one does: right after a Doc got a text, its time changes once more, which the answer doesn't know yet.
+  const answerFirst = (res, file) => { res.json(asFile(file)); google.touch(file); };
   const fileFor = (req, res) => {
     const file = google.member && google.files.get(req.params.id);
     if (!file) refuse(res, 404, 'notFound');
@@ -174,12 +176,12 @@ export async function startGoogleDocs() {
   app.post('/upload/files', (req, res) => {
     const { html, ...about } = readUpload(req);
     assert.equal(about.mimeType, DOC);
-    res.json(asFile(add({ id: `doc-${++made}`, ...about, document: toDocument(html) })));
+    answerFirst(res, add({ id: `doc-${++made}`, ...about, document: toDocument(html) }));
   });
   app.patch('/upload/files/:id', (req, res) => {
     const { html, name } = readUpload(req);
     const file = fileFor(req, res);
-    if (file) res.json(asFile(change(file, me, { name, document: toDocument(html) })));
+    if (file) answerFirst(res, change(file, me, { name, document: toDocument(html) }));
   });
   app.get('/docs/documents/:id', (req, res) => {
     const withTabs = req.query.includeTabsContent === 'true';
@@ -205,6 +207,8 @@ export async function startGoogleDocs() {
     });
     return read(file.document.body.content).filter(Boolean).join('\n');
   };
+  // Google gives a Doc another time by itself: nothing in it changed.
+  google.touch = (file) => change(file, me, {});
   // Someone changes a Doc in Drive: `from` becomes `to`, or nothing but its time changes (a comment).
   google.edit = (file, from, to, by = 'Priya') => {
     const document = from ? JSON.parse(JSON.stringify(file.document).replace(from, to)) : file.document;

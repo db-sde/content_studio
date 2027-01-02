@@ -406,6 +406,15 @@ test('nothing is sent when someone changed the Google Doc after the approval', a
   assert.match(wordpress.drafts()[0].content, /₹1,20,000/);
 });
 
+test('a Doc that only got another time from Google doesn\'t hold the blog back', async () => {
+  config.blogs.folderId = 'blogs-drive';
+  await approvedBlog();
+  await syncBlogDocs();
+  google.touch(google.docs()[0]); // after the job looked at it
+  assert.equal(await sendBlogsToWordPress(), 'Blogs made a draft in WordPress: 1.');
+  assert.equal(wordpress.drafts().length, 1);
+});
+
 // ---------------------------------------------------------------- taking the approval back
 test('while WordPress has the draft, the approval stands; once it\'s deleted there, the blog can be done again', async () => {
   const id = await approvedBlog();

@@ -293,6 +293,21 @@ test('a Doc with a text that\'s too long isn\'t cut: the person hears which one 
   }
 });
 
+test('Google gives a Doc another time by itself: it isn\'t written again, and nobody is told that someone changed it', async () => {
+  const id = await writtenBlog();
+  await syncBlogDocs();
+  const [doc] = google.docs();
+  google.touch(doc); // long after the job looked, too
+  google.calls = [];
+  assert.equal(await syncBlogDocs(), '');
+  assert.equal(writes(), 0);
+  assert.equal((await read(id)).doc.changed, null);
+
+  // What a person writes right after that is still theirs.
+  google.edit(doc, 'Exams', 'Tests');
+  assert.equal(await syncBlogDocs(), 'Blogs changed there by someone: 1.');
+});
+
 test('a comment is no change, and a change that is put back is none either', async () => {
   const id = await writtenBlog();
   await syncBlogDocs();
