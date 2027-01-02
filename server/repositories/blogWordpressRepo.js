@@ -30,7 +30,7 @@ export async function claimBlogPost(id, until) {
   if (!rows.length) return null;
   const [{ rows: [blog] }, { rows: [doc] }] = await Promise.all([
     db.query('SELECT id, version, title, body, faq, slug, seo_title, meta_description, summary FROM blogs WHERE id = $1', [id]),
-    db.query('SELECT doc_id, doc_modified_at FROM blog_docs WHERE blog_id = $1', [id])
+    db.query('SELECT doc_id, doc_modified_at, doc_hash FROM blog_docs WHERE blog_id = $1', [id])
   ]);
   return { ...rows[0], blog, doc: doc || null };
 }
