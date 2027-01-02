@@ -60,9 +60,13 @@ const get = async (id, user = senior) => (await t.api(user, 'GET', `/api/blogs/$
 const onBoard = async (id, user = senior) => (await t.api(user, 'GET', '/api/blogs')).body.blogs.find(b => b.id === id);
 const act = async (id, action, user = senior) => t.api(user, 'POST', `/api/blogs/${id}/actions`, { action, version: (await get(id)).version });
 const work = async (id) => (await t.query('SELECT * FROM blog_drafting WHERE blog_id = $1', [id])).rows[0];
-async function approvedTopic(topic = 'online MBAs') {
+async function readyTopic(topic = 'online MBAs') {
   const { id } = (await t.api(senior, 'POST', '/api/blogs', { topic, keyword: 'online mba' })).body.blog;
   await t.api(senior, 'PUT', `/api/blogs/${id}`, { version: 1, changes: { angle: 'Every rupee' } });
+  return id;
+}
+async function approvedTopic(topic) {
+  const id = await readyTopic(topic);
   assert.equal((await act(id, 'approve_topic')).status, 200);
   return id;
 }
@@ -91,6 +95,24 @@ test('an approved topic waits for Content Studio, but a person may still write i
   assert.deepEqual([waitsForUser(row, senior), withWhom(row, senior)], [false, 'Content Studio']);
   assert.equal((await act(id, 'start_writing')).body.blog.stage, 'senior_review');
   assert.deepEqual(await run(), { finished: 0, log: '' });
+});
+
+test('whoever approves a topic can write it: then Content Studio never starts on it, unless it\'s given the blog later', async () => {
+  const id = await readyTopic();
+  assert.equal((await get(id)).draftPriceInr, 118, 'what the page says it costs otherwise');
+  const { blog } = (await act(id, 'approve_and_write')).body;
+  assert.deepEqual([blog.stage, blog.senior_name], ['senior_review', 'Senior Draft']);
+  assert.deepEqual(await run(), { finished: 0, log: '' });
+  assert.deepEqual([ran.length, await work(id)], [0, undefined]);
+  // The person didn't get to it. There's no text yet.
+  const sent = await t.api(senior, 'POST', `/api/blogs/${id}/actions`, { action: 'redraft', version: blog.version, message: 'No time for it' });
+  assert.equal(sent.body.blog?.stage, 'drafting', JSON.stringify(sent.body));
+  assert.equal((await run()).finished, 1);
+  assert.deepEqual([(await get(id)).stage, (await get(id)).title], ['senior_review', 'About online MBAs']);
+
+  const { id: unfinished } = (await t.api(senior, 'POST', '/api/blogs', { topic: 'No angle', keyword: 'online bba' })).body.blog;
+  const refused = await act(unfinished, 'approve_and_write');
+  assert.deepEqual([refused.status, /the angle/.test(refused.body.error)], [409, true]);
 });
 
 test('a blog that fails halfway shows why, and goes on after the last finished step', async () => {

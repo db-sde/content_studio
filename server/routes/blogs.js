@@ -35,7 +35,7 @@ import { lookAtApproved, lookAtBlog } from '../blogWordpress/look.js';
 import { answerFor } from '../blogWordpress/problems.js';
 import { publishBlog } from '../blogWordpress/publish.js';
 import { protectAgain, sentHashOf } from '../blogDocs/content.js';
-import { BLOG_ACTIONS, COPYSCAPE_RULES, KEYWORD_ROLES, isOwnPage, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
+import { BLOG_ACTIONS, COPYSCAPE_RULES, DRAFT_PRICE_USD, KEYWORD_ROLES, isOwnPage, listOf, mayDo, mayEditBlog, missingIn, slugOf } from '../../src/config/blogs.js';
 import { cleanBlogHtml } from '../utils/blogHtml.js';
 
 // Automated blogs (src/blogs): the board, one blog, saving it and moving it along. Everyone may see the board; only
@@ -155,7 +155,7 @@ async function blogWithNotes(id) {
   ]);
   const topicChecks = TOPICS.includes(blog.stage) ? await topicPage(id) : null;
   const ownLinks = await checkOwnPages(linesOf({ body: blog.body, faq: [] }).flatMap(line => line.links.map(link => link.href)).filter(isOwnPage));
-  return { ...blog, autoDrafts: config.blogs.drafting, wordpressReady: blogSiteReady(), notes, sent, ownLinks, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape, topicChecks, costInr };
+  return { ...blog, autoDrafts: config.blogs.drafting, draftPriceInr: Math.round(usdToInr(DRAFT_PRICE_USD)), wordpressReady: blogSiteReady(), notes, sent, ownLinks, doc, post, drafting, brief, before, factCheck, links, overlap, copies, copyscape, topicChecks, costInr };
 }
 
 const docNotPulledIn = () => fail(409, 'Someone changed the Google Doc. Pull that version in first.', 'doc_changed');
@@ -520,7 +520,7 @@ blogsRouter.post('/:id/actions', editorsOnly, asyncRoute(async (req, res) => {
 
   // A blog belongs to the Senior who approved its topic, then to whoever writes it. One the Admin approved is for
   // any Senior until then.
-  const takesIt = ['start_writing', 'take_over'].includes(action) || (action === 'approve_topic' && req.currentUser.role === 'senior');
+  const takesIt = ['approve_and_write', 'start_writing', 'take_over'].includes(action) || (action === 'approve_topic' && req.currentUser.role === 'senior');
   const moved = await moveBlog(blog.id, {
     version: blog.version,
     from: blog.stage,

@@ -23,6 +23,8 @@ export const KEYWORD_ROLES = ['primary', 'secondary', 'tertiary'];
 export const DRAFTING_STAGES = ['drafting', 'checks'];
 // After this many tries without getting further, a blog waits for a person.
 export const MAX_DRAFTING_TRIES = 3;
+// What a draft costs with its checks, in dollars: the average of five real ones, and Copyscape. Checked 2027-01-01.
+export const DRAFT_PRICE_USD = 1.23;
 
 // Every way a person can move a blog. `needs`: what must be filled in first (see missingIn). `needsMessage`: the
 // person has to say why. `whenStopped`: only while Content Studio can't go on with it, or its drafts are switched off.
@@ -30,6 +32,8 @@ export const MAX_DRAFTING_TRIES = 3;
 const EDITORS = ['senior', 'admin'];
 export const BLOG_ACTIONS = {
   approve_topic: { from: 'topic_suggested', to: 'topic_approved', roles: EDITORS, needs: 'topic' },
+  // The same, for someone who writes it: in one go, so that Content Studio never starts on it.
+  approve_and_write: { from: 'topic_suggested', to: 'senior_review', roles: EDITORS, needs: 'topic' },
   reject_topic: { from: 'topic_suggested', to: 'rejected', roles: EDITORS, needsMessage: true },
   // Content Studio writes the draft, unless a person starts first or it can't go on.
   start_writing: { from: 'topic_approved', to: 'senior_review', roles: EDITORS },

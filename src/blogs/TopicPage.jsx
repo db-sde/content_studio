@@ -9,6 +9,7 @@ import { card, input, label, link, primaryButton, secondaryButton } from './styl
 import { AnglePicker, ClosestPages, CompetitorsCard, DecisionCard, GoogleCard, KeywordNumbers, TopicChecking } from './TopicResearch';
 import { useBlogSaver } from './useBlogSaver';
 import { useTopicChecks } from './useTopicChecks';
+import { WriterDialog } from './WriterDialog';
 
 const STEP_LINE = {
   topic_suggested: 'Step 1 · A Senior or the Admin approves',
@@ -23,6 +24,7 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
   const { saver, state, move, check } = useBlogSaver(blog, fields);
   const { on, here, threshold, competitors, checkPriceInr, research, show } = useTopicChecks(blog, { onFinished: onReload, isUnsaved: () => saver.isUnsaved() });
   const [rejecting, setRejecting] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
 
@@ -76,7 +78,7 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
         {mayDo('reject_topic', role, blog.stage) && !research?.running && (
           <div className="flex gap-2">
             <button type="button" className={secondaryButton} disabled={busy} onClick={() => setRejecting(true)}>Reject topic</button>
-            <button type="button" className={primaryButton} disabled={busy || missing.length > 0} onClick={() => click('approve_topic')}>Approve topic and angle</button>
+            <button type="button" className={primaryButton} disabled={busy || missing.length > 0} onClick={() => (blog.autoDrafts ? setChoosing(true) : click('approve_topic'))}>Approve topic and angle</button>
           </div>
         )}
         {mayDo('start_writing', role, blog.stage) && (
@@ -149,6 +151,12 @@ export function TopicPage({ blog, role, onBack, onMoved, onReload }) {
         </div>
       )}
 
+      {choosing && (
+        <WriterDialog
+          topic={fields.topic || blog.topic} priceInr={blog.draftPriceInr}
+          onChoose={async action => onMoved(await move(action), action)} onClose={() => setChoosing(false)}
+        />
+      )}
       {rejecting && (
         <NoteDialog
           title="Reject this topic?" hint="It stays in the list of rejected topics, with your reason." noteLabel="Why?" required confirmLabel="Reject topic" danger

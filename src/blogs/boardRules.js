@@ -114,6 +114,7 @@ export function paceLine(published, now = Date.now()) {
 // What the person is told once a blog has moved.
 export const MOVED = {
   approve_topic: 'Topic approved.',
+  approve_and_write: 'Topic approved. This blog is yours to write.',
   reject_topic: 'Topic rejected. It stays in the list of rejected topics.',
   send_to_admin: 'Sent to the Admin.',
   send_back: 'Sent back to the Senior, with your note.',
